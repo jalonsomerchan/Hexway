@@ -8,18 +8,43 @@ let sim: Sim,
   last = performance.now(),
   acc = 0;
 let lastStats = -1,
-  lost = 0;
+  lost = 0,
+  inspected = -1;
 function send(save = false, exit = false) {
   let { cars, ...s } = sim.state;
   const second = Math.floor(s.time);
   const refresh = save || second !== lastStats;
   lastStats = second;
   postMessage({
-    s: refresh ? s : { ...s, ops: { ...s.ops, stats: null } },
+    s: {
+      ...s,
+      ops: { ...s.ops, stats: refresh ? s.ops.stats : null },
+      region: {
+        ...s.region,
+        flows: refresh ? s.region.flows : null,
+        returns: [],
+      },
+    },
     exit,
     lost,
     net: save ? sim.net : null,
     cities: sim.w.cities,
+    trip:
+      inspected < 0
+        ? null
+        : (() => {
+            const a = sim.state.cars.find((a) => a.id === inspected);
+            return a
+              ? {
+                  id: a.id,
+                  origin: a.origin ?? a.p[0],
+                  destination: a.p.at(-1)!,
+                  route: a.p.slice(a.k),
+                  v: a.v,
+                  speed: a.s,
+                }
+              : null;
+          })(),
     density: sim.density,
     cars: cars.map((a) => [
       a.id,
@@ -64,7 +89,9 @@ onmessage = ({ data: d }) => {
     if (sim.free || sim.state.cash >= d.work.length * cfg.repair)
       for (const [i, j] of d.work)
         command(sim, { action: d.later ? "later" : "work", i, j, value: 1 });
-  } else if (d.command) command(sim, d.command);
+  } else if (d.command?.action === "compare") sim.captureComparison();
+  else if (d.command) command(sim, d.command);
+  if (d.inspect !== undefined) inspected = d.inspect;
   speed = d.speed ?? speed;
   demand = d.demand ?? demand;
   send(d.save, d.exit);

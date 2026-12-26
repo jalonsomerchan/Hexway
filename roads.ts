@@ -27,6 +27,7 @@ export const defaults = (type: number) => ({
   turn: false,
   exclusive: -1,
   auto: true,
+  toll: 0,
 });
 export type Rules = ReturnType<typeof defaults>;
 export type Edge = Rules & { to: number; paid: number; ground: number };
@@ -210,6 +211,7 @@ export function route(
           d +
           (3600 * c.km) / Math.min(posted, limit(e, v, angle)) +
           (load[roadKey(i, j)] || 0) / e.lanes +
+          (v < 4 && e.toll ? 1.6 + e.toll * 0.7 : 0) +
           (e.panel === 2 ||
           (e.panel === 1 && panelAlert(net, i, e, load, blocked))
             ? c.detour
@@ -226,14 +228,35 @@ export function route(
   }
   return [];
 }
-export function signal(e: Edge, i: number, time: number) {
-  let axis = side(i, e.to) % 3,
-    g = e.auto ? 4 : e.green,
-    r = e.auto ? 1 : e.red;
-  return (
-    e.rule !== 3 ||
-    (Math.floor((time / (g + r)) % 3) === axis && time % (g + r) < g)
-  );
+export function signal(
+  e: Edge,
+  i: number,
+  time: number,
+  net?: Net,
+  load: Record<string, number> = {},
+) {
+  const axis = side(i, e.to) % 3;
+  if (e.rule !== 3) return true;
+  if (!e.auto || !net) {
+    const g = e.auto ? 4 : e.green,
+      r = e.auto ? 1 : e.red;
+    return Math.floor((time / (g + r)) % 3) === axis && time % (g + r) < g;
+  }
+  // Fixed safe cycle and adaptive green windows, minimum green for every axis.
+  // Use last occupancy snapshot for all approaches in this simulation step.
+  const weights = [0, 0, 0];
+  for (const a of net[i] ?? [])
+    weights[side(i, a.to) % 3] += load[roadKey(a.to, i)] ?? 0;
+  const sum = weights.reduce((x, y) => x + y, 0);
+  const green = weights.map((w) => 3 + (sum ? (6 * w) / sum : 2));
+  let phase = time % 18;
+  for (let k = 0; k < 3; k++) {
+    if (phase < green[k]) return axis === k;
+    phase -= green[k];
+    if (phase < 1) return false;
+    phase -= 1;
+  }
+  return false;
 }
 
 // Follow the signed corridor up to the next junction.

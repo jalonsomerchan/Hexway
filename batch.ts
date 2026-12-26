@@ -1,6 +1,6 @@
 import { cfg, names } from "./config.ts";
 import { pair, problem, segment } from "./mobility.ts";
-import { type Net, type Edge } from "./roads.ts";
+import { defaults, type Net, type Edge } from "./roads.ts";
 import type { Link } from "./interchanges.ts";
 export const join = (p: number[]): Link[] =>
   p.slice(1).map((b, k) => [p[k], b]);
@@ -203,6 +203,19 @@ export function editBatch(
         if (![0, 2, 3, 4, 5, 7].includes(e.type) || e.rev || !e.lanes)
           error = "Elige vías de superficie de doble sentido.";
         if (e.type !== type) {
+          const old = defaults(e.type),
+            base = defaults(type);
+          // Keep deliberate customization but update inherited settings to the new class.
+          for (const k of [
+            "speed",
+            "mask",
+            "parking",
+            "sidewalk",
+            "median",
+            "access",
+          ] as const) {
+            if (e[k] === old[k]) Object.assign(n, { [k]: base[k] });
+          }
           n.type = type;
           cost = Math.ceil((cfg.price[type] * cfg.factor[e.ground]) / 2);
           if (type === 3 && e.lanes < 2) {

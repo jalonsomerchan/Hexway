@@ -24,9 +24,17 @@ import {
   upkeep,
 } from "./roads.ts";
 import { type World, rand } from "./world.ts";
+import {
+  regional,
+  regionalTick,
+  refreshFacilities,
+  demandForCity,
+  snapshot,
+} from "./region.ts";
 export function initial() {
   return {
     ops: operations(),
+    region: regional(),
     goal: 0,
     people: 0,
     fast: 0,
@@ -74,6 +82,9 @@ export type Car = {
   inner?: number;
   usedRamp?: boolean;
   usedZone?: boolean;
+  facilityVisit?: boolean;
+  tollUntil?: number;
+  tollKey?: string;
 };
 export class Sim {
   panels: [number, Edge][] = [];
@@ -106,6 +117,7 @@ export class Sim {
   }
   cache = new Map<string, number[]>();
   load: Record<string, number> = {};
+  signalLoad: Record<string, number> = {};
   density: Record<number, number[]> = {};
   maint = 0;
   constructor(
@@ -117,6 +129,7 @@ export class Sim {
     this.equipment();
     this.maint = upkeep(net);
     this.state.ops = { ...operations(), ...this.state.ops };
+    this.state.region = { ...regional(), ...this.state.region };
     for (const a of this.state.ops.incidents)
       if (a.start <= this.state.time) this.blocked[pair(a.i, a.j)] = a.closed;
     this.state.crossings ??= [];
@@ -141,6 +154,13 @@ export class Sim {
     }
     return this.cache.get(key)!;
   }
+  captureComparison() {
+    const r = this.state.region;
+    if (!r.baseline || r.comparison) {
+      r.baseline = snapshot(this);
+      r.comparison = null;
+    } else r.comparison = snapshot(this);
+  }
   miss(i?: number) {
     if (i !== undefined) this.state.unmet[i] = (this.state.unmet[i] || 0) + 1;
     this.state.miss++;
@@ -149,6 +169,14 @@ export class Sim {
   edit(net: Net, price: number, changed?: number[]) {
     let s = this.state;
     if (
+      s.done >= 10 &&
+      price !== 0 &&
+      (!s.region.baseline || s.region.comparison)
+    ) {
+      s.region.baseline = snapshot(this);
+      s.region.comparison = null;
+    }
+    if (
       !this.free &&
       changed &&
       !s.ops.goals.alternative &&
@@ -156,6 +184,11 @@ export class Sim {
       !alternative(this.net, this.w, changed)
     )
       s.ops.goals.alternative = true;
+    // Remove stale measurements of demolished physical links immediately.
+    for (const k of Object.keys(s.ops.stats)) {
+      const [i, j] = k.split("-").map(Number);
+      if (!net[i]?.some((e) => e.to === j)) delete s.ops.stats[k];
+    }
     this.net = net;
     const touched = new Set(changed);
     s.crossings = s.crossings.filter(
@@ -174,6 +207,7 @@ export class Sim {
         if (!e.rev) delete s.ops.directions[pair(i, e.to)];
     this.equipment();
     this.maint = upkeep(net);
+    refreshFacilities(this);
     s.spent += price;
     if (!this.free) s.cash -= price;
     s.ops.dispatch = s.ops.dispatch.filter((a) =>
@@ -222,7 +256,7 @@ export class Sim {
       return true;
     });
   }
-  spawn(index: Map<string, Car[]>, closed: Set<string>) {
+  spawn(index: Map<string, Car[]>, closed: Set<string>, facility = false) {
     let s = this.state,
       cities = this.w.cities.filter((a) => this.net[a.i]?.length),
       id = ++s.seq,
@@ -231,10 +265,15 @@ export class Sim {
       this.miss();
       return;
     }
+    if (this.w.cities.length < 2) return;
     let pool = r < 0.8 && cities.length >= 2 ? cities : this.w.cities;
-    let total = pool.reduce((n, b) => n + b.pop, 0),
+    let weight = (b: World["cities"][number]) =>
+      b.pop *
+      demandForCity(b.type, s.time) *
+      (s.region.event?.city === b.i ? 2.2 : 1);
+    let total = pool.reduce((n, b) => n + weight(b), 0),
       draw = rand(id * 23) * total;
-    let a = pool.find((b) => (draw -= b.pop) <= 0) ?? pool[0],
+    let a = pool.find((b) => (draw -= weight(b)) <= 0) ?? pool[0],
       v =
         a.type === 2 || a.type === 4
           ? (id % 2) + 1
@@ -250,9 +289,30 @@ export class Sim {
             : x.type === 0,
       );
     if (preferred.length && rand(id * 103) < 0.7) opts = preferred;
-    let b = opts[Math.floor(rand(id * 47) * opts.length)],
-      p = this.path(a.i, b.i, v);
-    if (!p.length) {
+    let b = opts[Math.floor(rand(id * 47) * opts.length)];
+    let origin = a.i,
+      destination = b.i,
+      visit = false;
+    const rgn = s.region;
+    const returning = rgn.returns.find((x) => x.ready <= s.time);
+    if (facility && returning) {
+      origin = returning.from;
+      destination = returning.to;
+      v = returning.v;
+    } else if (facility) {
+      const sites = rgn.facilities.filter((f) => f.connected);
+      if (!sites.length) return;
+      const f = sites[Math.floor(rand(id * 83) * sites.length)];
+      origin = f.city;
+      destination = f.i;
+      v = f.kind === 2 ? 2 : rand(id * 93) < 0.2 ? 1 : 0;
+      visit = true;
+    } else if (rgn.event && a.i !== rgn.event.city && rand(id * 59) < 0.3) {
+      destination = rgn.event.city;
+    }
+    let p = this.path(origin, destination, v);
+    if (p.length < 2) {
+      if (facility) return;
       if (v === 5) {
         const cross = chooseCrossing(this.net, this.w, a.i, id, s.time);
         if (
@@ -322,7 +382,11 @@ export class Sim {
       l,
       wait: 0,
       born: s.time,
+      facilityVisit: visit,
     });
+    if (facility && returning) {
+      rgn.returns.splice(rgn.returns.indexOf(returning), 1);
+    }
     const token = pair(p[0], p[1]);
     if (!index.has(token)) index.set(token, []);
     index.get(token)!.push(s.cars.at(-1)!);
@@ -331,6 +395,9 @@ export class Sim {
     let s = this.state,
       t = (s.time += dt);
     tick(this);
+    regionalTick(this, dt);
+    if (Math.floor(t / 18) !== Math.floor((t - dt) / 18))
+      this.signalLoad = { ...this.load };
     if (Math.floor(t) !== Math.floor(t - dt)) sample(this);
     const gapSize = c.gap * c.weatherGap[s.ops.weather],
       wet = c.weatherSpeed[s.ops.weather];
@@ -338,6 +405,29 @@ export class Sim {
       evac = new Set<number>(),
       reversing = new Set<string>();
     if (Math.floor(t / 10) !== Math.floor((t - dt) / 10)) {
+      // Clear old estimates even when only a previously unused route improved.
+      this.cache.clear();
+      // Bounded adaptive rerouting, only at segment boundaries; avoid reversing mid-link.
+      let checked = 0;
+      for (const a of s.cars) {
+        if (checked >= 8) break;
+        if (
+          a.rescue ||
+          a.passing ||
+          a.arc !== undefined ||
+          a.v >= 4 ||
+          a.x > 0.15 ||
+          a.k === 0 ||
+          a.p.length - a.k < 5
+        )
+          continue;
+        checked++;
+        const i = a.p[a.k],
+          j = a.p[a.k + 1],
+          dest = a.p.at(-1)!;
+        const p = this.path(j, dest, a.v, i);
+        if (p.length > 1 && p[0] === j) a.p = [...a.p.slice(0, a.k + 1), ...p];
+      }
       for (const [id, p] of this.cache)
         if (p.some((i, k) => (this.load[i + "-" + p[k + 1]] || 0) > 2))
           this.cache.delete(id);
@@ -345,7 +435,10 @@ export class Sim {
     let peak = Math.sin((t * Math.PI * 4) / (c.week / 7)) > 0.4;
     s.due +=
       dt * demand * (peak ? 2 : 0.65) * (this.free ? 1 : 1 + s.week * c.growth);
-    if (s.due >= 1) {
+    const connected = s.region.facilities.filter((f) => f.connected).length;
+    s.region.facilityDue += dt * demand * Math.min(3, connected * 0.22);
+    if (s.region.event) s.due += dt * demand * 0.8;
+    if (s.due >= 1 || s.region.facilityDue >= 1) {
       const index = new Map<string, Car[]>(),
         closed = new Set<string>();
       for (const a of s.cars) {
@@ -358,6 +451,10 @@ export class Sim {
       while (s.due >= 1) {
         s.due--;
         this.spawn(index, closed);
+      }
+      while (s.region.facilityDue >= 1) {
+        s.region.facilityDue--;
+        this.spawn(index, closed, true);
       }
     }
     s.crossings = s.crossings.filter((q) => t - q.start < duration);
@@ -406,7 +503,7 @@ export class Sim {
       }
       if (a.x > 0.75 && a.p[a.k + 2] !== undefined) {
         let out = this.net[j].find((e) => e.to === a.p[a.k + 2])!;
-        if (signal(out, j, t))
+        if (signal(out, j, t, this.net, this.signalLoad))
           priority.set(
             j,
             Math.min(
@@ -671,7 +768,7 @@ export class Sim {
             (load[h + "-" + j] && lane(h, j, -2).length > 0) ||
             (f.ring && conflict && a.arc === undefined) ||
             busy.has(j) ||
-            !signal(f, j, t) ||
+            !signal(f, j, t, this.net, this.signalLoad) ||
             (f.rule === 1 && a.wait < 0.7) ||
             (f.rule === 2 && a.wait < 0.25)
           ) {
@@ -740,9 +837,33 @@ export class Sim {
         } else a.wait = 0;
         a.x += move;
         if (a.x >= 1 - 1e-7) {
+          if ((e.toll ?? 0) > 0 && v < 4 && !a.rescue) {
+            const key = i + "-" + j + "-" + a.k;
+            if (a.tollKey !== key) {
+              a.tollKey = key;
+              a.tollUntil = t + 1.6;
+              a.x = 1;
+              a.s = 0;
+              continue;
+            }
+            if ((a.tollUntil ?? 0) > t) {
+              a.x = 1;
+              a.s = 0;
+              continue;
+            }
+          }
           if (f && cap === 0) {
             a.x = 1;
             continue;
+          }
+          if ((e.toll ?? 0) > 0 && v < 4 && !a.rescue) {
+            const fee = e.toll ?? 0;
+            s.region.tollIncome += fee;
+            s.region.tollTrips++;
+            if (!this.free) {
+              s.cash += fee;
+              s.earned += fee;
+            }
           }
           if (v !== 5) record(s.ops, a, t);
           if (e.type === 15) a.usedRamp = true;
@@ -766,12 +887,30 @@ export class Sim {
             }
             if (a.usedRamp) s.ops.servedRamp++;
             if (a.usedZone) s.ops.servedZone++;
+            const facility = s.region.facilities.find((f) => f.i === j);
+            if (facility && a.facilityVisit) {
+              facility.visits++;
+              s.region.servedFacilities++;
+              if (facility.kind === 2) s.region.deliveries++;
+              s.region.returns.push({
+                from: j,
+                to: a.origin ?? p[0],
+                v,
+                ready: t + (facility.kind === 1 ? 10 : 4),
+              });
+            }
+            const flow = (a.origin ?? p[0]) + "-" + j;
+            s.region.flows[flow] = (s.region.flows[flow] ?? 0) + 1;
+            s.region.completedDelay += a.delay ?? 0;
             s.done++;
             s.weekly++;
             if ((a.delay || 0) < 3) s.fast++;
             s.seconds += t - a.born;
             for (let city of [a.origin ?? p[0], j])
-              if (!s.served.includes(city)) {
+              if (
+                this.w.cities.some((b) => b.i === city) &&
+                !s.served.includes(city)
+              ) {
                 s.served.push(city);
                 s.people += this.w.cities.find((b) => b.i === city)?.pop ?? 0;
               }

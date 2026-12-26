@@ -1,12 +1,24 @@
+import { regional } from "./region.ts";
 import { normalize } from "./mobility.ts";
 import { defaults } from "./roads.ts";
 import { operations } from "./operations.ts";
 import type { Save } from "./save.ts";
 export function migrate(s: Save): Save {
+  const oldRegion: Partial<ReturnType<typeof regional>> | undefined =
+    s.state.region;
+  s.state.region = {
+    ...regional(),
+    tier: s.state.wins ? 2 : 0,
+    completedDelay: s.state.delay ?? 0,
+    ...oldRegion,
+  };
   if (s.version === 2) {
     s.state.ops = { ...operations(), ...s.state.ops };
     for (const edges of Object.values(s.net))
-      for (const e of edges) e.aux ??= 0;
+      for (const e of edges) {
+        e.aux ??= 0;
+        e.toll ??= 0;
+      }
     for (const a of s.state.cars)
       if (a.l === -2 && !a.passing) {
         a.l = 0;

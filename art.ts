@@ -170,7 +170,10 @@ export function sector(
         c.save();
         c.translate(u, v);
         let city = towns.find(
-          (a) => dist(i, a.i) <= Math.min(6, 2.7 + a.pop / 1000),
+          (a) =>
+            dist(i, a.i) <= Math.min(6, 2.7 + a.pop / 1000) ||
+            (dist(i, a.i) <= Math.min(10, 4 + a.pop / 1000) &&
+              near(i).some((j) => net[j]?.length)),
         );
         if (water) {
           rect(c, r * 14 - 10, 3, 6 + r * 8, 1.6, "#a7e7f6", 1);

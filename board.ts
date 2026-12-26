@@ -1,3 +1,4 @@
+import type { Facility } from "./region.ts";
 import { cfg } from "./config.ts";
 import { trajectory, ringPose, section } from "./geometry.ts";
 import { operations, direction } from "./operations";
@@ -17,6 +18,30 @@ import { type World, xy, pick } from "./world.ts";
 import { type Net } from "./roads.ts";
 export const colors = ["#ff704b", "#2687d8", "#ffb623", "#9561c8", "#159e7a"];
 export class Board {
+  facilities: Facility[] = [];
+  tripRoute: number[] = [];
+  hitCars = new Map<number, [number, number]>();
+  roadType = 5;
+  vehicleAt(x: number, y: number) {
+    let found = -1,
+      d = 12;
+    for (const [id, p] of this.hitCars) {
+      const delta = Math.hypot(x - p[0], y - p[1]);
+      if (delta < d) {
+        found = id;
+        d = delta;
+      }
+    }
+    return found;
+  }
+  refreshCities(cities: World["cities"]) {
+    if (cities.some((a, k) => a.pop !== this.w.cities[k]?.pop)) {
+      this.w.cities = cities;
+      this.sectors.forEach((s) => this.clear(s));
+      this.sectors.clear();
+      this.dirty = true;
+    }
+  }
   filter = -1;
   visibleKeys: number[] = [];
   ops = operations();
@@ -92,6 +117,9 @@ export class Board {
     this.w = w;
     this.home = home;
     this.cars = [];
+    this.facilities = [];
+    this.tripRoute = [];
+    this.hitCars.clear();
     this.old.clear();
     this.labels.removeChildren().forEach((a) => a.destroy({ children: true }));
     for (let a of w.cities) {
@@ -355,10 +383,71 @@ export class Board {
       for (let i of this.path) g.lineTo(...pos(i));
       g.stroke({
         color: 0x079969,
-        width: z * 0.36,
+        width: z * (this.roadType === 6 ? 0.65 : 0.36),
         cap: "round",
         join: "round",
       });
+    }
+    if (this.path.length > 1 && z > 12) {
+      for (let k = 1; k < this.path.length; k++) {
+        const [x, y] = pos(this.path[k - 1]),
+          [u, v] = pos(this.path[k]),
+          dx = (u - x) * 0.15,
+          dy = (v - y) * 0.15,
+          m = (x + u) / 2,
+          n = (y + v) / 2;
+        g.moveTo(m - dx - dy, n - dy + dx)
+          .lineTo(m + dx, n + dy)
+          .lineTo(m - dx + dy, n - dy - dx)
+          .stroke({ color: 0xffffff, width: 1.6 });
+        if (![1, 15].includes(this.roadType))
+          g.moveTo(m + dx + dy, n + dy - dx)
+            .lineTo(m - dx, n - dy)
+            .lineTo(m + dx - dy, n + dy + dx)
+            .stroke({ color: 0xffffff, width: 1.6, alpha: 0.75 });
+      }
+    }
+    if (this.tripRoute.length > 1) {
+      g.moveTo(...pos(this.tripRoute[0]));
+      for (const i of this.tripRoute) g.lineTo(...pos(i));
+      g.stroke({ color: 0x00d7ef, width: Math.max(3, z * 0.18), alpha: 0.9 });
+    }
+    for (const f of this.facilities) {
+      const [x, y] = pos(f.i);
+      if (x < -30 || y < -30 || x > innerWidth + 30 || y > innerHeight + 30)
+        continue;
+      const r = Math.max(9, Math.min(21, z * 0.42)),
+        hue = f.connected ? 0x158b80 : 0xc67b23;
+      g.roundRect(x - r, y - r, r * 2, r * 2, 4)
+        .fill(0xffffff)
+        .roundRect(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, 3)
+        .fill(hue);
+      if (f.kind === 2) {
+        g.rect(x - r * 0.48, y - r * 0.35, r * 0.95, r * 0.7)
+          .fill(0xffffff)
+          .rect(x - r * 0.25, y - r * 0.15, r * 0.2, r * 0.18)
+          .fill(hue)
+          .rect(x + r * 0.1, y - r * 0.15, r * 0.2, r * 0.18)
+          .fill(hue);
+      } else if (f.kind === 1) {
+        g.moveTo(x - r * 0.55, y + r * 0.25)
+          .lineTo(x - r * 0.55, y - r * 0.25)
+          .lineTo(x + r * 0.55, y - r * 0.25)
+          .lineTo(x + r * 0.55, y + r * 0.25)
+          .stroke({ color: 0xffffff, width: 2 });
+        g.rect(x - r * 0.5, y - r * 0.1, r, r * 0.25).fill(0xffffff);
+      } else {
+        g.roundRect(x - r * 0.48, y - r * 0.5, r * 0.68, r, 2)
+          .fill(0xffffff)
+          .rect(x - r * 0.38, y - r * 0.36, r * 0.47, r * 0.3)
+          .fill(hue);
+        g.moveTo(x + r * 0.18, y - r * 0.2)
+          .lineTo(x + r * 0.52, y)
+          .lineTo(x + r * 0.52, y + r * 0.4)
+          .stroke({ color: 0xffffff, width: 2 });
+      }
+      if (!f.connected)
+        g.circle(x + r * 0.75, y - r * 0.75, 3.8).fill(0xffe45c);
     }
     if (this.preview) {
       for (const [list, color] of [
@@ -427,6 +516,14 @@ export class Board {
               .lineTo(m + dx, n + dy)
               .lineTo(m - dy * 0.5, n + dx * 0.5)
               .stroke({ color: 0x50f097, width: 2 });
+        }
+        if (e.toll && z > 12) {
+          const m = (x + u) / 2,
+            n = (y + v) / 2;
+          g.roundRect(m - 6, n - 5, 12, 10, 2)
+            .fill(0xf4c357)
+            .rect(m - 2, n - 3, 4, 6)
+            .fill(0x24414b);
         }
         if (e.panel && z > 13) {
           const warn = e.panel === 2 || !!this.ops.panels[key(i, e.to)];
@@ -515,6 +612,7 @@ export class Board {
     this.stamp = performance.now();
   }
   move() {
+    this.hitCars.clear();
     let count = 0,
       z = this.z,
       f = this.animate ? Math.min(1, (performance.now() - this.stamp) / 50) : 1;
@@ -579,6 +677,7 @@ export class Board {
       s.width = z * cfg.lengths[v];
       s.height = z * (v === 5 ? 0.12 : 0.087);
       s.position.set(dx, dy);
+      this.hitCars.set(id, [dx, dy]);
     }
     for (let i = count; i < this.fleet.length; i++)
       this.fleet[i].visible = false;

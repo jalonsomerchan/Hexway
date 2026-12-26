@@ -1,3 +1,17 @@
+import {
+  FacilityCard,
+  CityCard,
+  TripCard,
+  RegionStats,
+  type Trip,
+} from "./region-ui";
+import {
+  facilityNames,
+  prepareScenario,
+  scenarioNames,
+  scenarioDescriptions,
+} from "./region";
+import { Fuel, MapPin } from "lucide-react";
 import { Batch, Catalog } from "./tools-ui";
 import { selection, choose } from "./batch";
 import { layout, snap, type Preview } from "./interchanges";
@@ -78,6 +92,8 @@ const use = create(() => ({
     params: layout,
     center: -1,
     home: true,
+    scenario: 0,
+    trip: null as Trip | null,
     modal: "",
     tool: 0,
     seed: 0,
@@ -142,6 +158,7 @@ function tool(i: number) {
   set({
     batch: selection(),
     center: -1,
+    trip: null,
     zone: [],
     pending: null,
     tool: i,
@@ -151,6 +168,8 @@ function tool(i: number) {
     index: 0,
     level: 0,
   });
+  worker?.postMessage({ inspect: -1 });
+  board.tripRoute = [];
   board.grid = i === 1 || i === 7 || i === 6 || get().settings.grid;
   board.dirty = true;
 }
@@ -163,6 +182,7 @@ function run(
   net: Net,
   home: boolean,
   s?: Save,
+  scenario = 0,
 ) {
   worker?.terminate();
   history = [];
@@ -183,6 +203,15 @@ function run(
     state: initial(),
     demand: 1,
   };
+  if (!s && !home && scenario) {
+    const p = prepareScenario(w, scenario);
+    net = p.net;
+    game.net = net;
+    game.state.region = p.region;
+    game.state.cash = p.cash;
+    game.demand = p.demand;
+    board.change(net);
+  }
   set({
     home,
     modal: "",
@@ -198,12 +227,19 @@ function run(
   worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
   });
+  let latestFlows = game.state.region.flows;
   let stamp = 0,
     leaving = false,
     alert = 0;
   worker.onmessage = async ({ data: d }) => {
     d.s.ops.stats ??= board.ops.stats;
+    if (d.s.region.flows) latestFlows = d.s.region.flows;
+    d.s.region.flows = latestFlows;
     board.ops = d.s.ops;
+    board.facilities = d.s.region.facilities;
+    board.refreshCities(d.cities);
+    board.tripRoute = d.trip?.route ?? [];
+    board.overlay = true;
     board.time = d.s.time;
     board.update(d.cars);
     board.crossingFrame(d.s.crossings, d.s.time);
@@ -234,8 +270,15 @@ function run(
         notify(bonusNames[d.s.ops.goals.won.at(-1)] + " · +" + cfg.bonus);
       if (d.s.wins > get().state.wins)
         notify("Objetivo conseguido · +1.500 · Red avanzada disponible");
+      if (
+        d.s.region.facilities.length > get().state.region.facilities.length &&
+        !home
+      )
+        notify("Nueva infraestructura · " + d.s.region.facilities.at(-1).name);
+      if (d.s.region.scenarioWon && !get().state.region.scenarioWon)
+        notify("Escenario completado · +2.000");
       w.cities = d.cities;
-      set({ state: d.s });
+      set({ state: d.s, trip: d.trip ?? null });
       if (d.s.bad >= cfg.grace) set({ modal: "lost", speed: 0 });
     }
     if (d.save) {
@@ -346,6 +389,10 @@ function undo(redo = false) {
     b.push({ net: board.net, cost: -v.cost });
     change(v.net, -v.cost, false);
   }
+}
+function focus(i: number) {
+  [board.x, board.y] = xy(i);
+  board.dirty = true;
 }
 function select(i: number, drag = false) {
   if (i === undefined) return;
@@ -471,7 +518,20 @@ function controls() {
             board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
           ),
         });
-      } else select(last);
+      } else {
+        const car =
+          get().tool === 0 && board.z >= 14
+            ? board.vehicleAt(e.clientX, e.clientY)
+            : -1;
+        if (car >= 0) {
+          set({ cell: -1 });
+          worker.postMessage({ inspect: car });
+        } else {
+          worker.postMessage({ inspect: -1 });
+          set({ trip: null });
+          select(last);
+        }
+      }
     }
     p.delete(e.pointerId);
   };
@@ -561,7 +621,7 @@ function Menu() {
   );
 }
 function Dialog() {
-  let { modal: m, seed, n, settings: s, free, demand } = use(),
+  let { modal: m, seed, n, settings: s, free, demand, scenario } = use(),
     [saved, list] = useState<Save[]>([]);
   useEffect(() => {
     if (m === "load")
@@ -670,6 +730,23 @@ function Dialog() {
                 ? "Construye sin límite de presupuesto y ajusta la demanda."
                 : "Conecta ciudades con 10.000 monedas. Cumple metas semanales y evita tres semanas consecutivas en crisis."}
             </p>
+            {!free && (
+              <>
+                <b>Escenario</b>
+                <div className="scenario-grid">
+                  {scenarioNames.map((name, k) => (
+                    <button
+                      key={name}
+                      className={scenario === k ? "active" : ""}
+                      onClick={() => set({ scenario: k })}
+                    >
+                      <strong>{name}</strong>
+                      <small>{scenarioDescriptions[k]}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <b>Tamaño de la región</b>
             <div className="row">
               {["Mediano", "Grande", "Enorme"].map((l, i) => (
@@ -702,7 +779,15 @@ function Dialog() {
             </label>
             <button
               className="menu m0"
-              onClick={() => run(generate(seed, n), {}, false)}
+              onClick={() =>
+                run(
+                  generate(seed, n),
+                  {},
+                  false,
+                  undefined,
+                  free ? 0 : scenario,
+                )
+              }
             >
               Comenzar partida
               <ArrowRight />
@@ -758,7 +843,10 @@ function Roads() {
         </button>
       </header>
       <div className="categories">
-        <button disabled={!free && !state.wins} onClick={() => tool(7)}>
+        <button
+          disabled={!free && state.region.tier < 1}
+          onClick={() => tool(7)}
+        >
           Enlaces de autovía
         </button>
         {["Red", "Urbana", "Obras"].map((l, k) => (
@@ -789,7 +877,11 @@ function Roads() {
               <button
                 key={l}
                 className={road === i ? "active" : ""}
-                disabled={!free && !state.wins && [6, 12, 13].includes(i)}
+                disabled={
+                  !free &&
+                  (([6, 15].includes(i) && state.region.tier < 1) ||
+                    ([12, 13].includes(i) && state.region.tier < 2))
+                }
                 onClick={() =>
                   set({
                     road: i,
@@ -831,6 +923,14 @@ function Roads() {
             ),
         )}
       </div>
+      {!free && state.region.tier < 2 && (
+        <small>
+          Desbloqueos:{" "}
+          {state.region.tier === 0
+            ? "autovías y enlaces tras el primer objetivo"
+            : "túneles y vías elevadas tras el segundo objetivo"}
+        </small>
+      )}
       {road === 14 ? (
         <div className="row">
           <button onClick={() => resizeLanes(3 - count)}>
@@ -873,7 +973,8 @@ function Roads() {
                 {((path.length - 1) * cfg.km).toFixed(1)} km ·{" "}
                 {Math.round(b.time)} s · {b.special} obras
                 <br />
-                {upkeep(b.next) - upkeep(board.net)} / semana
+                {upkeep(b.next) - upkeep(board.net)} / semana ·{" "}
+                {road === 1 || road === 15 ? "1 sentido" : "2 sentidos"}
               </small>
               <button onClick={() => set({ path: [] })}>
                 <X />
@@ -904,7 +1005,8 @@ function Inspector() {
     net = board.net,
     edges = net[i] ?? [],
     e = edges[index],
-    town = board.w.cities.find((a) => a.i === cell);
+    town = board.w.cities.find((a) => a.i === cell),
+    facility = get().state.region.facilities.find((f) => f.i === cell);
   let [all, batch] = useState(false);
   function patch(p: Partial<Rules>) {
     let next = { ...net },
@@ -931,7 +1033,8 @@ function Inspector() {
         cost =
           (b.cross && !a.cross ? cfg.walk : 0) +
           (b.rule === 3 && a.rule !== 3 ? cfg.signal : 0) +
-          Math.max(0, b.lanes - a.lanes) * cfg.extra;
+          Math.max(0, b.lanes - a.lanes) * cfg.extra +
+          (!a.toll && b.toll ? 80 : 0);
       price += cost;
       b.paid += cost;
       return b;
@@ -948,11 +1051,32 @@ function Inspector() {
   return (
     <section className="inspector">
       <header>
-        {town?.name ?? terrain[board.w.t[cell]]} · {col(cell)}, {Y(cell)}
+        {facility?.name ?? town?.name ?? terrain[board.w.t[cell]]} · {col(cell)}
+        , {Y(cell)}
         <button onClick={() => set({ cell: -1 })}>
           <X />
         </button>
       </header>
+      {facility && (
+        <FacilityCard
+          f={facility}
+          w={board.w}
+          connect={() => {
+            tool(1);
+            set({ road: 7, path: [facility.i] });
+          }}
+          focus={focus}
+        />
+      )}
+      {town && (
+        <CityCard
+          i={town.i}
+          w={board.w}
+          net={net}
+          s={get().state}
+          focus={focus}
+        />
+      )}
       {town && (
         <p>
           {
@@ -1052,6 +1176,38 @@ function Inspector() {
               </button>
             </div>
           </div>
+          <div className="quick-metrics">
+            <span>
+              <small>Velocidad</small>
+              <b>{e.speed} km/h</b>
+            </span>
+            <span>
+              <small>Flujo hoy</small>
+              <b>{get().state.ops.stats[i + "-" + e.to]?.flow ?? 0}</b>
+            </span>
+            <span>
+              <small>Desgaste</small>
+              <b>
+                {Math.round(get().state.ops.stats[i + "-" + e.to]?.wear ?? 0)}%
+              </b>
+            </span>
+          </div>
+          {e.lanes > 0 && e.type !== 8 && e.type !== 9 && (
+            <label>
+              Peaje · {e.toll ?? 0} monedas
+              <div className="row">
+                {[0, 1, 2, 5].map((t) => (
+                  <button
+                    key={t}
+                    className={(e.toll ?? 0) === t ? "active" : ""}
+                    onClick={() => patch({ toll: t })}
+                  >
+                    {t === 0 ? "No" : t}
+                  </button>
+                ))}
+              </div>
+            </label>
+          )}
           <Advanced
             key={i + "-" + e.to}
             i={i}
@@ -1362,7 +1518,7 @@ function Zone() {
   );
 }
 function Game() {
-  let { state: s, tool: t, cell, speed: v, free, mode, brush } = use(),
+  let { state: s, tool: t, cell, speed: v, free, mode, brush, trip } = use(),
     [fold, toggle] = useState(false),
     w = board.w,
     maint = upkeep(board.net),
@@ -1442,6 +1598,59 @@ function Game() {
         </section>
       )}
       <div className="alerts">
+        {s.region.event && (
+          <button
+            className="event-alert"
+            onClick={() => {
+              tool(4);
+              focus(s.region.event!.city);
+              set({ cell: s.region.event!.city });
+            }}
+          >
+            <MapPin size={15} />
+            {s.region.event.label}
+          </button>
+        )}
+        {s.region.facilities
+          .filter((f) => !f.connected)
+          .slice(0, 3)
+          .map((f) => (
+            <button
+              className="facility-alert"
+              key={f.i}
+              onClick={() => {
+                tool(4);
+                focus(f.i);
+                set({ cell: f.i });
+              }}
+            >
+              <Fuel size={15} />
+              {facilityNames[f.kind]}
+            </button>
+          ))}
+        {Object.keys(s.ops.stats)
+          .filter((k) => s.ops.stats[k].queue >= 5)
+          .slice(0, 1)
+          .map((k) => (
+            <button
+              key={k}
+              onClick={() => {
+                const [i, j] = k.split("-").map(Number);
+                tool(4);
+                focus(i);
+                set({
+                  cell: i % layer,
+                  level: Math.floor(i / layer),
+                  index: Math.max(
+                    0,
+                    board.net[i]?.findIndex((e) => e.to === j) ?? 0,
+                  ),
+                });
+              }}
+            >
+              Atasco · {s.ops.stats[k].queue} vehículos
+            </button>
+          ))}
         {!!s.ops.weather && (
           <span>
             {s.ops.weather === 1 ? "Lluvia" : "Niebla"}{" "}
@@ -1458,7 +1667,10 @@ function Game() {
               set({
                 cell: ev.i % layer,
                 level: Math.floor(ev.i / layer),
-                index: board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
+                index: Math.max(
+                  0,
+                  board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
+                ),
               });
             }}
           >
@@ -1512,10 +1724,37 @@ function Game() {
             }
           >
             <Icon />
+            <small>
+              {
+                [
+                  "Mapa",
+                  "Construir",
+                  "Señales",
+                  "Demoler",
+                  "Inspección",
+                  "Datos",
+                  "Deshacer",
+                  "Rehacer",
+                  "Tramos",
+                ][k]
+              }
+            </small>
           </button>
         ))}
       </div>
-      {t === 7 ? (
+      {trip && t === 0 ? (
+        <TripCard
+          trip={trip}
+          w={w}
+          r={s.region}
+          close={() => {
+            worker.postMessage({ inspect: -1 });
+            set({ trip: null });
+            board.tripRoute = [];
+          }}
+          focus={focus}
+        />
+      ) : t === 7 ? (
         <Catalog
           {...common}
           w={w}
@@ -1549,6 +1788,15 @@ function Game() {
               <X />
             </button>
           </header>
+          <RegionStats
+            s={s}
+            capture={() => send({ action: "compare", value: 0 })}
+            focusFacility={(i) => {
+              tool(4);
+              focus(i);
+              set({ cell: i });
+            }}
+          />
           {Object.entries({
             Puntuación: score(s, w),
             "Viajes completados": s.done,
@@ -1647,6 +1895,7 @@ function App() {
   let a = use();
   board.zone = a.zone;
   board.path = a.path;
+  board.roadType = a.road;
   board.selected =
     a.tool === 6 ? a.batch.anchor : a.tool === 7 ? a.center : a.cell;
   board.overlay = true;
