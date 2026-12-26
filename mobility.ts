@@ -2,6 +2,8 @@ import { cfg as c } from "./config.ts";
 import type { Edge, Net } from "./roads.ts";
 export const advanced = () => ({
   aux: 0,
+  climb: false,
+  turbo: false,
   passing: false,
   ring: 0,
   diameter: 1,
@@ -31,11 +33,16 @@ export function normalize(e: Edge) {
       parking: false,
       bump: false,
       ring: 0,
+      climb: false,
+      turbo: false,
       rev: false,
       mask: e.mask & 15,
     });
   if (e.type === 5) e.lanes = Math.max(1, Math.min(2, e.lanes));
   if (e.type === 15) e.mask &= 15;
+  if (e.climb && (e.lanes !== 2 || ![3, 5, 17].includes(e.type) || e.rev))
+    e.climb = false;
+  if (e.ring !== 2) e.turbo = false;
   return e;
 }
 export function problem(net: Net) {
@@ -75,7 +82,25 @@ export function problem(net: Net) {
       return "Las rampas no admiten pasos de peatones ni semáforos.";
     if (es.some((a) => a.ring && a.rule === 3))
       return "No se admiten semáforos dentro de una rotonda.";
-    if (es.some((a) => a.type === 5 && (a.lanes < 0 || a.lanes > 2)))
+    if (
+      es.some(
+        (a) =>
+          a.climb &&
+          (a.lanes !== 2 ||
+            ![3, 5, 17].includes(a.type) ||
+            a.rev ||
+            a.exclusive >= 0 ||
+            a.turn),
+      )
+    )
+      return "El carril de lentos requiere dos carriles compatibles en el mismo sentido.";
+    if (es.some((a) => a.turbo && a.ring !== 2))
+      return "Una glorieta turbo requiere dos carriles.";
+    if (
+      es.some(
+        (a) => [5, 17, 18].includes(a.type) && (a.lanes < 0 || a.lanes > 2),
+      )
+    )
       return "La convencional admite uno o dos carriles por sentido.";
   }
   return "";
@@ -83,10 +108,14 @@ export function problem(net: Net) {
 export const key = (i: number, j: number) => i + "-" + j;
 export const pair = (i: number, j: number) =>
   key(Math.min(i, j), Math.max(i, j));
+export function slowLaneVehicle(v: number) {
+  return v >= 2 && v <= 4;
+}
 export function laneOK(e: Edge, m: number, v: number, exit = -1) {
   if (v >= 6) return !!(e.mask & 15);
   if (v === 5) return !!(e.mask & e.zone & 32);
   return (
+    (!e.climb || (m === 1) === slowLaneVehicle(v)) &&
     !!(e.mask & (1 << v)) &&
     (!!(e.zone & (1 << v)) || (e.delivery && v === 1)) &&
     !!((e.allowed[m] ?? 63) & (1 << v)) &&
@@ -103,6 +132,7 @@ export function canPass(
 ) {
   return (
     e.passing &&
+    !e.climb &&
     !e.rule &&
     !e.cross &&
     !e.ring &&
@@ -114,7 +144,8 @@ export function canPass(
     angle < 2 &&
     arms <= 2 &&
     !occupied &&
-    (e.lanes > 1 || (!oncoming && !e.median && !e.barrier && e.type === 5))
+    (e.lanes > 1 ||
+      (!oncoming && !e.median && !e.barrier && [5, 17].includes(e.type)))
   );
 }
 export function segment(net: Net, i: number, j: number) {
@@ -160,6 +191,8 @@ export function updatePair(
         const n = { ...e, ...p };
         const cost =
           Math.max(0, n.lanes - e.lanes) * c.extra +
+          (!e.climb && n.climb ? c.mark * 3 : 0) +
+          (!e.aux && n.aux ? c.extra : 0) +
           (!e.panel && n.panel ? c.sign : 0) +
           (n.rev && !e.rev && !dir ? c.reverse : 0) +
           (e.passing !== n.passing ? c.mark : 0) +
@@ -171,7 +204,14 @@ export function updatePair(
     }
   return { next, total };
 }
-export function ring(net: Net, i: number, count: number, diameter: number) {
+export function ring(
+  net: Net,
+  i: number,
+  count: number,
+  diameter: number,
+  turbo = false,
+) {
+  if (turbo) count = 2;
   const edges = net[i] ?? [],
     old = edges[0];
   if (!old || edges.length < 2 || edges.some((e) => [6, 8, 9].includes(e.type)))
@@ -183,22 +223,31 @@ export function ring(net: Net, i: number, count: number, diameter: number) {
   const total = count
     ? (!old.ring ? c.price[14] : 0) +
       Math.max(0, count - (old.ring || 1)) * c.ringLane +
-      Math.max(0, diameter - old.diameter) * c.ringSize
+      Math.max(0, diameter - old.diameter) * c.ringSize +
+      (turbo && !old.turbo ? c.ringLane : 0)
     : 0;
-  return {
-    next: {
-      ...net,
-      [i]: edges.map((a, k) => ({
-        ...a,
-        ring: count,
-        diameter,
-        rule: 0,
-        paid: a.paid + (k ? 0 : total),
-      })),
-    },
-    total,
-    error: "",
+  const next = {
+    ...net,
+    [i]: edges.map((a, k) => ({
+      ...a,
+      ring: count,
+      turbo: !!count && turbo,
+      diameter,
+      rule: 0,
+      paid: a.paid + (k ? 0 : total),
+    })),
   };
+  // Joining a roundabout yields to circulating traffic, even when replacing
+  // a previously signalized or STOP-controlled junction.
+  for (const a of edges) {
+    if (!net[a.to]) continue;
+    next[a.to] = net[a.to].map((e) =>
+      e.to === i && (count || (old.ring && e.approach === 2))
+        ? { ...e, approach: count ? 2 : -1 }
+        : e,
+    );
+  }
+  return { next, total, error: "" };
 }
 export function accessibility(net: Net, towns: number[], v: number) {
   const result = new Set<string>();
@@ -230,4 +279,17 @@ export function arcMask(entry: number, exit: number) {
   for (let k = 1; k <= ((entry - exit + 6) % 6 || 6); k++)
     mask |= 1 << ((entry - k + 6) % 6);
   return mask;
+}
+
+// Turbo lanes are fixed at entry: early exits use outside, long arcs inside.
+// Reserve the chosen ring lane, and a shared merge bit for the physical exit.
+export function ringLane(entry: number, exit: number, count: number) {
+  return count === 2 && ((entry - exit + 6) % 6 || 6) > 2 ? 1 : 0;
+}
+export function ringReservation(e: Edge, entry: number, exit: number) {
+  const sectors = arcMask(entry, exit);
+  if (!e.turbo) return sectors | (sectors << 6) | (1 << (12 + exit));
+  const inner = ringLane(entry, exit, e.ring);
+  const merges = (1 << entry) | (1 << exit);
+  return (sectors << (inner * 6)) | (inner ? merges : 0) | (merges << 12);
 }

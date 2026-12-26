@@ -2,11 +2,21 @@ import { cfg as c } from "./config.ts";
 import { id, X, Y, dist, rand, type World } from "./world.ts";
 import { build, plan, type Net } from "./roads.ts";
 import type { Sim } from "./sim.ts";
+import {
+  cityDevelopment,
+  develop,
+  freight,
+  urbanSite,
+  checkConnectionMissions,
+} from "./development.ts";
 
 export const facilityNames = [
   "Estación de servicio",
   "Área de descanso",
   "Centro logístico",
+  "Barrio residencial",
+  "Polígono industrial",
+  "Hospital",
 ] as const;
 export type Facility = {
   i: number;
@@ -38,6 +48,7 @@ export const scenarioDescriptions = [
 ];
 export const regional = () => ({
   facilities: [] as Facility[],
+  development: cityDevelopment(),
   nextFacility: 45,
   facilityDue: 0,
   tier: 0,
@@ -96,19 +107,25 @@ export function addFacility(
   r: Regional,
   time: number,
   chosen?: number,
+  parent?: number,
 ) {
+  const regular = r.facilities.filter((f) => !urbanSite(f.kind));
   if (
-    r.facilities.length >=
-    Math.min(24, Math.max(4, Math.floor(w.cities.length / 2)))
+    (chosen === undefined || !urbanSite(chosen)) &&
+    regular.length >= Math.min(24, Math.max(4, Math.floor(w.cities.length / 2)))
   )
     return null;
   if (!w.cities.length) return null;
   const idx = r.facilities.length;
-  const kind = chosen ?? idx % 3;
+  const kind = chosen ?? regular.length % 3;
   const cities = w.cities
     .slice()
     .sort((a, b) => Number(!!net[b.i]) - Number(!!net[a.i]));
-  const city = cities[idx % cities.length];
+  const city =
+    parent === undefined
+      ? cities[idx % cities.length]
+      : cities.find((c) => c.i === parent);
+  if (!city) return null;
   const roads = Object.keys(net)
     .map(Number)
     .filter(
@@ -129,7 +146,8 @@ export function addFacility(
       w.t[i] > 2 ||
       net[i] ||
       w.cities.some((a) => dist(a.i, i) < 4) ||
-      r.facilities.some((f) => dist(f.i, i) < 5)
+      (urbanSite(kind) && dist(city.i, i) > 10) ||
+      r.facilities.some((f) => dist(f.i, i) < (urbanSite(kind) ? 3 : 5))
     )
       continue;
     if (roads.length && !roads.some((a) => dist(a, i) <= 5) && k < 500)
@@ -156,11 +174,13 @@ export function refreshFacilities(sim: Sim) {
     const cities = sim.w.cities
       .filter((a) => sim.net[a.i]?.length)
       .sort((a, b) => dist(a.i, f.i) - dist(b.i, f.i));
-    const v = f.kind === 2 ? 2 : 0;
+    const v = freight(f.kind) ? 2 : 0;
     f.connected = false;
     if (!sim.net[f.i]?.some((e) => e.access && e.lanes && e.mask & (1 << v)))
       continue;
-    for (const city of cities.slice(0, 6)) {
+    for (const city of urbanSite(f.kind)
+      ? cities.filter((c) => c.i === f.city)
+      : cities.slice(0, 6)) {
       if (
         sim.path(city.i, f.i, v).length > 1 &&
         sim.path(f.i, city.i, v).length > 1
@@ -176,6 +196,10 @@ export function regionalTick(sim: Sim, dt: number) {
   const s = sim.state,
     r = s.region,
     t = s.time;
+  const n = r.facilities.length;
+  develop(sim, (kind, city) => addFacility(sim.w, sim.net, r, t, kind, city));
+  if (r.facilities.length !== n) refreshFacilities(sim);
+  if (Math.floor(t) !== Math.floor(t - dt)) checkConnectionMissions(sim);
   if (t >= r.nextFacility) {
     addFacility(sim.w, sim.net, r, t);
     r.nextFacility = t + 95;

@@ -24,13 +24,18 @@ export const challenges = () => ({
   resolved: 0,
   alternative: false,
 });
-export function alternative(net: Net, w: World, changed: number[]) {
+export function alternative(
+  net: Net,
+  w: World,
+  changed: number[],
+  blocked: Record<string, number> = {},
+) {
   if (!changed.some((i) => net[i]?.length >= 3)) return false;
   const towns = w.cities.filter((a) => net[a.i]);
   for (const b of towns.slice(1)) {
-    const p = route(net, towns[0].i, b.i, 0);
+    const p = route(net, towns[0].i, b.i, 0, {}, -1, blocked);
     if (!p.length) continue;
-    const cut: Record<string, number> = {};
+    const cut: Record<string, number> = { ...blocked };
     for (let k = 1; k < p.length; k++) cut[pair(p[k - 1], p[k])] = 99;
     if (route(net, towns[0].i, b.i, 0, {}, -1, cut).length) return true;
   }

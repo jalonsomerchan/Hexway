@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { workDetour } from "./construction";
 import {
   Activity,
   Ambulance,
@@ -128,7 +129,18 @@ export function Advanced({
     b = net[j].find((x) => x.to === i)!,
     m = o.stats[key(i, j)],
     back = o.stats[key(j, i)],
-    ev = o.incidents.find((a) => pair(a.i, a.j) === pair(i, j));
+    ev =
+      o.incidents.find(
+        (a) => a.project !== undefined && pair(a.i, a.j) === pair(i, j),
+      ) ?? o.incidents.find((a) => pair(a.i, a.j) === pair(i, j));
+  const activeKey = o.incidents
+    .filter((e) => e.start <= t && t < e.end)
+    .map((e) => `${e.id}:${e.closed}`)
+    .join(",");
+  const detour = useMemo(
+    () => (ev && ev.kind === 2 ? workDetour(net, o.incidents, t, i, j) : []),
+    [net, i, j, ev?.id, activeKey],
+  );
   const [whole, batch] = useState(false),
     [lane, pick] = useState(0),
     [size, setSize] = useState(e.diameter),
@@ -167,14 +179,23 @@ export function Advanced({
       {ev && (
         <div className="warning">
           <b>
-            {titles[ev.kind]} ·{" "}
-            {Math.ceil((ev.start > t ? ev.start : ev.end) - t)} s{" "}
+            {ev.project !== undefined
+              ? "Obra de construcción"
+              : titles[ev.kind]}{" "}
+            · {Math.ceil((ev.start > t ? ev.start : ev.end) - t)} s{" "}
             {ev.start > t ? "para iniciar" : "restantes"}
           </b>
           <small>
             {ev.closed >= e.lanes ? "Cierre completo" : "Carril 1 cerrado"} ·{" "}
             {m?.queue || 0} en cola
           </small>
+          {ev.kind === 2 && (
+            <small>
+              {detour.length > 1
+                ? `Desvío disponible · ${detour.length - 1} tramos. La circulación se redirige automáticamente.`
+                : "Sin ruta alternativa. Los vehículos esperarán a la apertura si no queda un carril libre."}
+            </small>
+          )}
           {ev.kind !== 2 && (
             <small>
               {ev.cause ?? "Accidente"} · pérdida directa {ev.loss ?? 0} monedas
@@ -190,7 +211,15 @@ export function Advanced({
             </small>
           )}
           {free && (
-            <button onClick={() => act("clear")}>Retirar incidencia</button>
+            <button
+              onClick={() =>
+                act(ev.project !== undefined ? "finishConstruction" : "clear")
+              }
+            >
+              {ev.project !== undefined
+                ? "Completar obra (modo libre)"
+                : "Retirar incidencia"}
+            </button>
           )}
         </div>
       )}
@@ -238,7 +267,7 @@ export function Advanced({
             onChange={() => batch(!whole)}
           />
         </label>
-        {[3, 5].includes(e.type) && (
+        {[3, 5, 17, 18].includes(e.type) && (
           <div className="row">
             {[
               [1, 1],
@@ -251,7 +280,10 @@ export function Advanced({
                 className={color(e.lanes === a && b.lanes === d && !e.rev)}
                 onClick={() => {
                   pick(0);
-                  edit({ lanes: a, rev: false }, { lanes: d, rev: false });
+                  edit(
+                    { lanes: a, rev: false, climb: false },
+                    { lanes: d, rev: false, climb: false },
+                  );
                 }}
               >
                 {a}+{d}
@@ -259,7 +291,7 @@ export function Advanced({
             ))}
           </div>
         )}
-        {[3, 5, 6].includes(e.type) && (
+        {[3, 5, 6, 17, 18].includes(e.type) && (
           <div className="row">
             <button
               className={color(!e.passing)}

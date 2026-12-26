@@ -12,6 +12,9 @@ export const titles = [
   "Trompeta",
   "Trébol completo",
   "Enlace parcial",
+  "Diamante con avenida 2+2",
+  "Diamante con glorietas turbo",
+  "Enlace direccional en T",
 ];
 export type Layout = {
   kind: number;
@@ -50,8 +53,8 @@ export function design({ kind, size }: Layout) {
   parts.push({ points: axis(-extent, extent, false), type: 6, upper: false });
   if (kind >= 2 && kind !== 7)
     parts.push({
-      points: axis(kind === 5 ? -s : -extent, extent, true),
-      type: clover ? 6 : 5,
+      points: axis(kind === 5 || kind === 10 ? -s : -extent, extent, true),
+      type: clover ? 6 : kind === 8 ? 3 : 5,
       upper: true,
     });
   const add = (p: Coord[], upper = false) => {
@@ -109,7 +112,7 @@ export function design({ kind, size }: Layout) {
           add(p);
         }
       }
-    if (kind === 3) rings.push([0, s], [0, -s]);
+    if (kind === 3 || kind === 9) rings.push([0, s], [0, -s]);
   }
   return { parts, arms, rings, extent, s };
 }
@@ -205,12 +208,14 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
     const i = coord([x, y]) + (kind === 4 ? layer * 2 : 0);
     if (!next[i]) return;
     preview.rounds.push(i);
-    total += cfg.price[14];
+    const ringCost = cfg.price[14] + (kind === 9 ? cfg.ringLane * 2 : 0);
+    total += ringCost;
     next[i] = next[i].map((e, k) => ({
       ...e,
-      ring: 1,
+      ring: kind === 9 ? 2 : 1,
+      turbo: kind === 9,
       diameter: 2,
-      paid: e.paid + (k ? 0 : cfg.price[14]),
+      paid: e.paid + (k ? 0 : ringCost),
     }));
   };
   rings.forEach(setRing);
@@ -281,7 +286,12 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
   const terminals =
     kind < 2 || kind === 7
       ? [west, east, south]
-      : [west, east, paths[1].at(-1)!, ...(kind === 5 ? [] : [paths[1][0]])];
+      : [
+          west,
+          east,
+          paths[1].at(-1)!,
+          ...([5, 10].includes(kind) ? [] : [paths[1][0]]),
+        ];
   const movements: number[][] = [];
   if (!error) {
     // Check with the access restriction lifted only on the boundary stubs.

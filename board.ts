@@ -345,13 +345,14 @@ export class Board {
               e.zone === 63 ? 0 : 1,
             ][this.mode];
           const obs = stat ? observations(stat) : null;
+          const currentLimit = posted(e, 0, this.ops.weather, n);
           const shade =
             this.mode === 12
-              ? posted(e) <= 30
+              ? currentLimit <= 30
                 ? 0x00c993
-                : posted(e) <= 50
+                : currentLimit <= 50
                   ? 0xffbe24
-                  : posted(e) <= 90
+                  : currentLimit <= 90
                     ? 0xea7529
                     : 0x267ae6
               : this.mode === 13
@@ -377,7 +378,19 @@ export class Board {
                       : 0x00c993;
           if (this.mode === 12 && z >= 35 && e.lanes && labelCount < 120) {
             const back = this.net[e.to]?.find((f) => f.to === i);
-            if (!back?.lanes || posted(back) !== posted(e) || i < e.to) {
+            if (
+              !back?.lanes ||
+              posted(
+                back,
+                0,
+                this.ops.weather,
+                this.ops.stats[key(e.to, i)]?.lanes.reduce(
+                  (sum, val) => sum + val,
+                  0,
+                ) || 0,
+              ) !== currentLimit ||
+              i < e.to
+            ) {
               let txt = this.speedPool[labelCount];
               if (!txt) {
                 txt = new Text({
@@ -395,7 +408,7 @@ export class Board {
                 this.speedPool.push(txt);
                 this.speedLabels.addChild(txt);
               }
-              const value = String(posted(e));
+              const value = String(currentLimit);
               if (txt.text !== value) txt.text = value;
               txt.position.set(
                 x + (a - x) * 0.47 - (b - y) * 0.12,
@@ -490,7 +503,22 @@ export class Board {
         .fill(0xffffff)
         .roundRect(x - r + 2, y - r + 2, r * 2 - 4, r * 2 - 4, 3)
         .fill(hue);
-      if (f.kind === 2) {
+      if (f.kind === 5) {
+        g.rect(x - r * 0.18, y - r * 0.55, r * 0.36, r * 1.1)
+          .fill(0xffffff)
+          .rect(x - r * 0.55, y - r * 0.18, r * 1.1, r * 0.36)
+          .fill(0xffffff);
+      } else if (f.kind === 3) {
+        g.moveTo(x - r * 0.65, y - r * 0.1)
+          .lineTo(x, y - r * 0.65)
+          .lineTo(x + r * 0.65, y - r * 0.1)
+          .closePath()
+          .fill(0xffffff)
+          .rect(x - r * 0.47, y - r * 0.1, r * 0.94, r * 0.58)
+          .fill(0xffffff)
+          .rect(x - r * 0.15, y + r * 0.05, r * 0.3, r * 0.43)
+          .fill(hue);
+      } else if (f.kind === 2 || f.kind === 4) {
         g.rect(x - r * 0.48, y - r * 0.35, r * 0.95, r * 0.7)
           .fill(0xffffff)
           .rect(x - r * 0.25, y - r * 0.15, r * 0.2, r * 0.18)
@@ -592,6 +620,26 @@ export class Board {
             .fill(0xf4c357)
             .rect(m - 2, n - 3, 4, 6)
             .fill(0x24414b);
+        }
+        if (e.variableLimit && z > 18) {
+          const m = x + (u - x) * 0.58 - (v - y) * 0.32,
+            n = y + (v - y) * 0.58 + (u - x) * 0.32;
+          g.roundRect(m - 7, n - 6, 14, 12, 2)
+            .fill(0x263244)
+            .circle(m, n, 4)
+            .stroke({ color: 0xf35d48, width: 1.8 });
+        }
+        if ((e.guideTo ?? -1) >= 0 && z > 13) {
+          const dx = (u - x) * 0.13,
+            dy = (v - y) * 0.13,
+            m = x + (u - x) * 0.27 - (v - y) * 0.3,
+            n = y + (v - y) * 0.27 + (u - x) * 0.3;
+          g.roundRect(m - 8, n - 6, 16, 12, 2)
+            .fill(0x137cad)
+            .moveTo(m - dx, n - dy)
+            .lineTo(m + dx, n + dy)
+            .lineTo(m - dy * 0.4, n + dx * 0.4)
+            .stroke({ color: 0xffffff, width: 1.7 });
         }
         if (e.panel && z > 13) {
           const warn = e.panel === 2 || !!this.ops.panels[key(i, e.to)];

@@ -1,5 +1,6 @@
 import { safetyLedger } from "./safety.ts";
 import { regional } from "./region.ts";
+import { cityDevelopment } from "./development.ts";
 import { normalize } from "./mobility.ts";
 import { defaults } from "./roads.ts";
 import { operations } from "./operations.ts";
@@ -12,6 +13,7 @@ export function migrate(s: Save): Save {
     tier: s.state.wins ? 2 : 0,
     completedDelay: s.state.delay ?? 0,
     ...oldRegion,
+    development: { ...cityDevelopment(), ...oldRegion?.development },
   };
   if (s.version === 2) {
     s.state.ops = {
@@ -28,10 +30,15 @@ export function migrate(s: Save): Save {
     for (const edges of Object.values(s.net))
       for (const e of edges) {
         e.aux ??= 0;
+        e.climb ??= false;
+        e.turbo ??= false;
         e.toll ??= 0;
         e.approach ??= -1;
         e.raised ??= false;
         e.school ??= false;
+        e.guideTo ??= -1;
+        e.variableLimit ??= 0;
+        e.guardrail ??= false;
       }
     for (const a of s.state.cars)
       if (a.l === -2 && !a.passing) {

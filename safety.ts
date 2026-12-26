@@ -1,3 +1,4 @@
+import { variableCap } from "./equipment.ts";
 import { cfg as c } from "./config.ts";
 import { dist, layer, rand, type World } from "./world.ts";
 import { limit, side, signal, type Edge, type Net } from "./roads.ts";
@@ -22,11 +23,12 @@ export function driver(id: number) {
   const x = rand(id * 41 + 733);
   return x < 0.25 ? 0 : x < 0.77 ? 1 : 2;
 }
-export function posted(e: Edge, lane = 0) {
+export function posted(e: Edge, lane = 0, weather = 0, load = 0) {
   return Math.min(
     e.speed,
     e.limits[Math.max(0, lane)] || Infinity,
     e.school ? 30 : Infinity,
+    variableCap(e, weather, load),
   );
 }
 export function physical(e: Edge, v: number, angle = 0) {
@@ -34,7 +36,7 @@ export function physical(e: Edge, v: number, angle = 0) {
   return (
     Math.min(
       c.speed[e.type] * (motor ? 1.28 : 1),
-      (e.type === 5 ? c.conventional[v] : c.max[v]) *
+      ([5, 17, 18].includes(e.type) ? c.conventional[v] : c.max[v]) *
         (v === 0 ? 1.16 : v === 1 ? 1.08 : 1),
       e.bump || e.raised ? 20 : 150,
       e.cross && !e.overpass ? 35 : 150,
@@ -44,8 +46,8 @@ export function physical(e: Edge, v: number, angle = 0) {
     (e.type === 12 ? 1 : c.slope[e.ground])
   );
 }
-export function targetSpeed(a: Car, e: Edge) {
-  const legal = posted(e, a.l);
+export function targetSpeed(a: Car, e: Edge, weather = 0, load = 0) {
+  const legal = posted(e, a.l, weather, load);
   if (a.v >= 4 || a.rescue) return Math.min(limit(e, a.v), legal);
   const preference = (a.driveFactor ??= (() => {
     const p = driver(a.id);
@@ -125,8 +127,9 @@ export function riskFactor(
   crossing: boolean,
   gapRisk = 0,
   lane = 0,
+  load = 0,
 ) {
-  const excess = Math.max(0, speed - posted(e, lane));
+  const excess = Math.max(0, speed - posted(e, lane, weather, load));
   const urbanRisk = urban ? Math.max(0, speed - 30) / 18 : 0;
   const junction = crossing
     ? (rule === 1 ? 0.15 : rule === 3 ? 0.25 : rule === 2 ? 1.45 : 1.8) *
@@ -144,7 +147,9 @@ export function riskFactor(
       weather * 0.55) *
       (e.bump || e.raised ? 0.45 : 1) *
       (e.radar ? 0.82 : 1) *
-      (e.school ? 0.8 : 1),
+      (e.school ? 0.8 : 1) *
+      (e.median ? 0.82 : 1) *
+      (e.guardrail ? 0.72 : 1),
   );
 }
 export function observations(m: Metric) {
@@ -168,10 +173,11 @@ export function audit(
   const control = e.approach >= 0 ? e.approach : 0;
   const junction = (net[e.to]?.length ?? 0) > 2;
   const visibility = junctionVisibility(w, net, i, e.to, urban);
+  const load = m?.lanes.reduce((sum, n) => sum + n, 0) ?? 0;
   const speed =
     m && observations(m).count
       ? observations(m).mean
-      : Math.min(posted(e), physical(e, 0));
+      : Math.min(posted(e, 0, weather, load), physical(e, 0));
   const before = riskFactor(
     e,
     speed,
@@ -181,6 +187,9 @@ export function audit(
     control,
     visibility,
     junction,
+    0,
+    0,
+    load,
   );
   const options: {
     label: string;
@@ -203,6 +212,9 @@ export function audit(
       patch.approach ?? control,
       visibility,
       junction,
+      0,
+      0,
+      load,
     );
     const saving = Math.max(0, Math.round((1 - after / before) * 100));
     if (saving > 0) options.push({ label, saving, cost, patch });
@@ -212,7 +224,7 @@ export function audit(
       "Instalar radar",
       { radar: true },
       c.radarCost,
-      Math.min(speed, posted(e) * 0.97),
+      Math.min(speed, posted(e, 0, weather, load) * 0.97),
     );
   if (urban && e.speed > 30 && !e.school && e.type !== 6 && e.type !== 15)
     propose("Limitar a 30", { speed: 30 }, 0, Math.min(speed, 30));

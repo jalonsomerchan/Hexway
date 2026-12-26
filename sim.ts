@@ -1,4 +1,9 @@
 import {
+  activeClosures,
+  constructionPlan,
+  constructionEvents,
+} from "./construction.ts";
+import {
   greenLight,
   priorityRank,
   physical,
@@ -17,9 +22,21 @@ import {
   respond,
   reversible,
 } from "./operations.ts";
-import { arcMask, laneOK, pair } from "./mobility.ts";
+import {
+  ringReservation,
+  ringLane,
+  laneOK,
+  pair,
+  slowLaneVehicle,
+} from "./mobility.ts";
 import { chooseCrossing, duration, type Crossing } from "./crossings.ts";
 import { settle } from "./economy.ts";
+import {
+  cityDevelopment,
+  siteTrip,
+  siteWeight,
+  recordRegionalTrip,
+} from "./development.ts";
 import { cfg as c } from "./config.ts";
 import { type Net, type Edge, walkable, route, side, upkeep } from "./roads.ts";
 import { type World, rand } from "./world.ts";
@@ -82,6 +99,7 @@ export type Car = {
   usedRamp?: boolean;
   usedZone?: boolean;
   facilityVisit?: boolean;
+  visitSite?: number;
   tollUntil?: number;
   tollKey?: string;
   hardBrake?: number;
@@ -136,9 +154,18 @@ export class Sim {
       ...this.state.ops,
       safety: { ...safetyLedger(), ...this.state.ops?.safety },
     };
-    this.state.region = { ...regional(), ...this.state.region };
+    this.state.region = {
+      ...regional(),
+      ...this.state.region,
+      development: { ...cityDevelopment(), ...this.state.region?.development },
+    };
     for (const a of this.state.ops.incidents)
-      if (a.start <= this.state.time) this.blocked[pair(a.i, a.j)] = a.closed;
+      if (a.start <= this.state.time) a.started = true;
+    this.blocked = activeClosures(
+      this.state.ops.incidents,
+      this.state.time,
+      net,
+    );
     this.state.crossings ??= [];
     this.state.cars = this.state.cars.filter((a) => {
       if (a.v !== 5) return true;
@@ -156,7 +183,16 @@ export class Sim {
       if (this.cache.size >= c.cache) this.cache.clear();
       this.cache.set(
         key,
-        route(this.net, a, b, v, this.load, from, this.blocked),
+        route(
+          this.net,
+          a,
+          b,
+          v,
+          this.load,
+          from,
+          this.blocked,
+          this.state.ops.weather,
+        ),
       );
     }
     return this.cache.get(key)!;
@@ -173,8 +209,9 @@ export class Sim {
     this.state.miss++;
     this.state.failed++;
   }
-  edit(net: Net, price: number, changed?: number[]) {
+  edit(net: Net, price: number, changed?: number[], construction = false) {
     let s = this.state;
+    const works = constructionPlan(this.net, net, changed);
     if (
       s.done >= 10 &&
       price !== 0 &&
@@ -187,8 +224,9 @@ export class Sim {
       !this.free &&
       changed &&
       !s.ops.goals.alternative &&
-      alternative(net, this.w, changed) &&
-      !alternative(this.net, this.w, changed)
+      (!construction || !works.links.length) &&
+      alternative(net, this.w, changed, this.blocked) &&
+      !alternative(this.net, this.w, changed, this.blocked)
     )
       s.ops.goals.alternative = true;
     // Remove stale measurements of demolished physical links immediately.
@@ -197,6 +235,23 @@ export class Sim {
       if (!net[i]?.some((e) => e.to === j)) delete s.ops.stats[k];
     }
     this.net = net;
+    if (works.affected.size) {
+      // Replacing/demolishing/undoing a project must never leave ghost closures.
+      const replacing = new Set(works.links.map((e) => pair(e.i, e.j)));
+      s.ops.incidents = s.ops.incidents.filter(
+        (e) =>
+          e.project === undefined ||
+          (net[e.i]?.some((a) => a.to === e.j) &&
+            !(construction ? replacing : works.affected).has(pair(e.i, e.j))),
+      );
+      if (construction && works.links.length) {
+        const events = constructionEvents(works, s.time, s.ops.incidentId);
+        s.ops.incidentId += events.length;
+        s.ops.incidents.push(...events);
+      }
+      this.blocked = activeClosures(s.ops.incidents, s.time, net);
+      this.cache.clear();
+    }
     const touched = new Set(changed);
     s.crossings = s.crossings.filter(
       (q) =>
@@ -236,9 +291,31 @@ export class Sim {
             e.lanes &&
             (a.rescue || e.mask & (1 << a.v)),
         );
+      if (edge && a.x === 0 && (this.blocked[pair(i, j)] ?? 0) >= edge.lanes) {
+        const bypass = this.path(i, end, a.v, a.p[a.k - 1] ?? -1);
+        if (bypass.length > 1) {
+          a.p = bypass;
+          a.k = 0;
+          a.x = a.s = 0;
+          a.l = a.v === 5 ? -1 : 0;
+          a.visual = a.l;
+          a.arc = undefined;
+          a.passing = undefined;
+          return true;
+        }
+      }
       let p = edge ? this.path(j, end, a.v, i) : this.path(i, end, a.v);
       if (!p.length && Object.keys(this.blocked).length)
-        p = route(net, edge ? j : i, end, a.v, this.load, edge ? i : -1);
+        p = route(
+          net,
+          edge ? j : i,
+          end,
+          a.v,
+          this.load,
+          edge ? i : -1,
+          {},
+          s.ops.weather,
+        );
       if (!p.length || (!edge && p.length === 1)) {
         if (!a.rescue) this.miss(a.origin);
         return false;
@@ -299,7 +376,8 @@ export class Sim {
     let b = opts[Math.floor(rand(id * 47) * opts.length)];
     let origin = a.i,
       destination = b.i,
-      visit = false;
+      visit = false,
+      visitSite: number | undefined;
     const rgn = s.region;
     const returning = rgn.returns.find((x) => x.ready <= s.time);
     if (facility && returning) {
@@ -309,11 +387,25 @@ export class Sim {
     } else if (facility) {
       const sites = rgn.facilities.filter((f) => f.connected);
       if (!sites.length) return;
-      const f = sites[Math.floor(rand(id * 83) * sites.length)];
-      origin = f.city;
-      destination = f.i;
-      v = f.kind === 2 ? 2 : rand(id * 93) < 0.2 ? 1 : 0;
+      const day = c.week / 7;
+      let draw =
+        rand(id * 83) *
+        sites.reduce((n, f) => n + siteWeight(f, s.time, day), 0);
+      const f =
+        sites.find((f) => (draw -= siteWeight(f, s.time, day)) <= 0) ??
+        sites.at(-1)!;
+      const trip = siteTrip(f, this.w, id, s.time, day);
+      origin = trip.origin;
+      destination = trip.destination;
+      v = trip.v;
+      if (
+        trip.origin === f.i &&
+        destination !== f.city &&
+        !this.path(origin, destination, v).length
+      )
+        destination = f.city;
       visit = true;
+      visitSite = f.i;
     } else if (rgn.event && a.i !== rgn.event.city && rand(id * 59) < 0.3) {
       destination = rgn.event.city;
     }
@@ -324,6 +416,7 @@ export class Sim {
         const cross = chooseCrossing(this.net, this.w, a.i, id, s.time);
         if (
           cross &&
+          (this.blocked[pair(cross.i, cross.j)] ?? 0) < 99 &&
           !s.crossings.some((q) => q.i === cross.i && q.j === cross.j)
         ) {
           const occupied = index.get(pair(cross.i, cross.j))?.some((car) => {
@@ -390,6 +483,7 @@ export class Sim {
       wait: 0,
       born: s.time,
       facilityVisit: visit,
+      visitSite,
     });
     if (facility && returning) {
       rgn.returns.splice(rgn.returns.indexOf(returning), 1);
@@ -442,7 +536,10 @@ export class Sim {
     let peak = Math.sin((t * Math.PI * 4) / (c.week / 7)) > 0.4;
     s.due +=
       dt * demand * (peak ? 2 : 0.65) * (this.free ? 1 : 1 + s.week * c.growth);
-    const connected = s.region.facilities.filter((f) => f.connected).length;
+    const connected = s.region.facilities.reduce(
+      (n, f) => n + (f.connected ? siteWeight(f, t, c.week / 7) : 0),
+      0,
+    );
     s.region.facilityDue += dt * demand * Math.min(3, connected * 0.22);
     if (s.region.event) s.due += dt * demand * 0.8;
     if (s.due >= 1 || s.region.facilityDue >= 1) {
@@ -497,11 +594,15 @@ export class Sim {
         key = i + "-" + j;
       ids.set(a.id, a);
       if (a.passing) reserve(a);
-      if (a.arc !== undefined)
-        rings.set(
-          j,
-          (rings.get(j) || 0) | arcMask(side(j, i), side(j, a.p[a.k + 2])),
-        );
+      if (a.arc !== undefined) {
+        const f = this.net[j]?.find((e) => e.to === a.p[a.k + 2]);
+        if (f?.ring)
+          rings.set(
+            j,
+            (rings.get(j) || 0) |
+              ringReservation(f, side(j, i), side(j, a.p[a.k + 2])),
+          );
+      }
       if (a.rescue) evac.add(j);
       if (a.l === 1) reversing.add(pair(i, j));
       if (a.v === 5) {
@@ -542,15 +643,16 @@ export class Sim {
       const { p, k } = a,
         i = p[k],
         j = p[k + 1];
+      const e = this.net[i].find((f) => f.to === j)!;
       if (
+        !e.climb &&
         !a.l &&
         !a.visual &&
         !s.ops.incidents.length &&
         load[i + "-" + j] === 1
       )
         continue;
-      const e = this.net[i].find((f) => f.to === j)!,
-        row = lane(i, j, a.l);
+      const row = lane(i, j, a.l);
       const leader = row.find((b) => b.x > a.x),
         blocked = this.blocked[pair(i, j)] || 0;
       const available = (l: number) =>
@@ -558,7 +660,18 @@ export class Sim {
           (b) => Math.abs(a.x - b.x) > spacing(a, b, s.ops.weather),
         );
       let target = a.l;
-      if (a.passing) {
+      if (e.climb && !a.rescue) {
+        const preferredLane = slowLaneVehicle(a.v) ? 1 : 0;
+        if (
+          preferredLane !== a.l &&
+          blocked <= preferredLane &&
+          laneOK(e, preferredLane, a.v) &&
+          available(preferredLane)
+        ) {
+          target = preferredLane;
+          a.passing = undefined;
+        }
+      } else if (a.passing) {
         const other = ids.get(a.passing.leader);
         const ahead = other
           ? p.slice(k, a.passing.until + 1).indexOf(other.p[other.k])
@@ -644,7 +757,9 @@ export class Sim {
           e = this.net[i].find((b) => b.to === j)!,
           f = this.net[j]?.find((b) => b.to === h),
           angle = f ? Math.abs(3 - Math.abs(side(j, i) - side(j, h))) : 0;
-        const sectors = f?.ring ? arcMask(side(j, i), side(j, h)) : 0,
+        const sectors = f?.ring
+            ? ringReservation(f, side(j, i), side(j, h))
+            : 0,
           conflict = !!((rings.get(j) || 0) & sectors);
         const obstruction = s.ops.incidents.length
           ? this.blocked[pair(i, j)] || 0
@@ -652,7 +767,7 @@ export class Sim {
         const leaving = e.type === 6 && f?.type === 15;
         let top =
             Math.min(
-              preferred(a, e),
+              preferred(a, e, s.ops.weather, load[i + "-" + j] || 0),
               leaving ? f.speed + (1 - a.x) * 50 : Infinity,
             ) *
             wet *
@@ -698,7 +813,11 @@ export class Sim {
           space = Math.min(space, 0.98 - a.x);
         if (v === 5) {
           l = -1;
-          if (f && (lane(j, h, -1)[0]?.x ?? 2) < c.gap) {
+          if (
+            f &&
+            ((this.blocked[pair(j, h)] ?? 0) >= 99 ||
+              (lane(j, h, -1)[0]?.x ?? 2) < c.gap)
+          ) {
             space = Math.min(space, 1 - a.x);
             cap = 0;
           }
@@ -791,8 +910,7 @@ export class Sim {
           if (a.x >= 0.5 && a.arc === undefined && cap > 0 && !conflict) {
             a.arc = 0;
             a.exitLane = l;
-            a.inner =
-              f.ring === 2 && (side(j, i) - side(j, h) + 6) % 6 > 2 ? 1 : 0;
+            a.inner = ringLane(side(j, i), side(j, h), f.ring);
             rings.set(j, (rings.get(j) || 0) | sectors);
           }
           if (a.arc !== undefined) {
@@ -829,7 +947,10 @@ export class Sim {
             ),
           );
         if (e.radar && v < 4)
-          desired = Math.min(desired, posted(e, a.l) * 0.97);
+          desired = Math.min(
+            desired,
+            posted(e, a.l, s.ops.weather, load[i + "-" + j] || 0) * 0.97,
+          );
         const beforeSpeed = a.s;
         a.s += Math.max(
           -c.braking[v] * dt,
@@ -901,7 +1022,9 @@ export class Sim {
             }
             if (a.usedRamp) s.ops.servedRamp++;
             if (a.usedZone) s.ops.servedZone++;
-            const facility = s.region.facilities.find((f) => f.i === j);
+            const facility = s.region.facilities.find(
+              (f) => f.i === (a.visitSite ?? j),
+            );
             if (facility && a.facilityVisit) {
               facility.visits++;
               s.region.servedFacilities++;
@@ -910,11 +1033,19 @@ export class Sim {
                 from: j,
                 to: a.origin ?? p[0],
                 v,
-                ready: t + (facility.kind === 1 ? 10 : 4),
+                ready: t + (facility.kind === 1 || facility.kind >= 3 ? 10 : 4),
               });
             }
             const flow = (a.origin ?? p[0]) + "-" + j;
             s.region.flows[flow] = (s.region.flows[flow] ?? 0) + 1;
+            recordRegionalTrip(
+              this,
+              a.origin ?? p[0],
+              j,
+              v,
+              a.born,
+              a.delay ?? 0,
+            );
             s.region.completedDelay += a.delay ?? 0;
             s.done++;
             s.weekly++;

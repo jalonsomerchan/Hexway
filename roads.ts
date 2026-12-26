@@ -1,14 +1,16 @@
+import { equipmentDefaults, variableCap, guidanceFactor } from "./equipment.ts";
 import { advanced, laneOK, key as roadKey, pair } from "./mobility.ts";
 import { cfg as c } from "./config.ts";
 import { type World, layer, near, dist, X, Y, Heap } from "./world.ts";
 export const defaults = (type: number) => ({
   ...advanced(),
+  ...equipmentDefaults(),
   type,
   lanes: c.lanes[type],
   speed: c.speed[type],
   mask: [8, 9, 10, 6, 15].includes(type)
     ? ({ 8: 32, 9: 16, 10: 8, 6: 15, 15: 15 } as Record<number, number>)[type]
-    : type === 0
+    : [0, 16].includes(type)
       ? 63
       : 31,
   ban: 0,
@@ -18,10 +20,10 @@ export const defaults = (type: number) => ({
   school: false,
   green: 5,
   red: 5,
-  access: type !== 6,
+  access: ![6, 17, 18].includes(type),
   parking: type === 0,
-  sidewalk: type === 0,
-  median: type === 4 || type === 6,
+  sidewalk: [0, 16].includes(type),
+  median: [4, 6, 18].includes(type),
   bump: false,
   radar: false,
   barrier: false,
@@ -104,7 +106,9 @@ export function build(w: World, net: Net, path: number[], type: number) {
     if (edges[0]?.ring) {
       e.ring = edges[0].ring;
       e.diameter = edges[0].diameter;
+      e.turbo = edges[0].turbo;
     }
+    if (next[j]?.[0]?.ring) e.approach = 2;
     if ((type === 1 || type === 15) && reverse) e.lanes = 0;
     total += price;
     next[i] = [...edges.filter((a) => a.to !== j), e];
@@ -138,7 +142,7 @@ export function limit(e: Edge, v: number, angle = 0) {
       e.speed,
       e.school ? 30 : Infinity,
       c.speed[e.type],
-      e.type === 5 ? c.conventional[v] : c.max[v],
+      [5, 17, 18].includes(e.type) ? c.conventional[v] : c.max[v],
       e.bump || e.raised ? 20 : 150,
       e.cross && !e.overpass ? 35 : 150,
       e.parking ? 40 : 150,
@@ -158,6 +162,7 @@ export function route(
   load: Record<string, number> = {},
   from = -1,
   blocked: Record<string, number> = {},
+  weather = 0,
 ) {
   let heap = new Heap(),
     prev = new Map<number, number>(),
@@ -216,14 +221,23 @@ export function route(
       let angle = entry === 6 ? 0 : Math.abs(3 - Math.abs(entry - b)),
         a =
           d +
-          (3600 * c.km) / Math.min(posted, limit(e, v, angle)) +
-          (load[roadKey(i, j)] || 0) / e.lanes +
+          ((3600 * c.km) /
+            Math.min(
+              posted,
+              limit(e, v, angle),
+              variableCap(e, weather, load[roadKey(i, j)] || 0),
+            )) *
+            (v < 4 ? guidanceFactor(e, end) : 1) +
+          (load[roadKey(i, j)] || 0) / (e.lanes - (blocked[pair(i, j)] || 0)) +
+          (blocked[pair(i, j)] || 0 ? 8 : 0) +
+          (e.type === 7 && i !== start && j !== end ? 5 : 0) +
+          (e.type === 16 && v < 4 && i !== start && j !== end ? 1.5 : 0) +
           (v < 4 && e.toll ? 1.6 + e.toll * 0.7 : 0) +
           (e.panel === 2 ||
           (e.panel === 1 && panelAlert(net, i, e, load, blocked))
             ? c.detour
             : 0) +
-          (e.ring ? c.ringSeconds : 0) +
+          (e.ring ? c.ringSeconds * (e.turbo ? 0.8 : 1) : 0) +
           ([0, 2, 0.35, e.red / 2][approachRule >= 0 ? approachRule : e.rule] ||
             0),
         h = j * 7 + side(j, i);

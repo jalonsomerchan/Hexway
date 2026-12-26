@@ -158,7 +158,7 @@ export function editBatch(
       let cost = 0;
       if (field === 0) n.speed = value;
       if (field === 1) {
-        if (![3, 5, 6].includes(e.type) || e.rev)
+        if (![3, 5, 6, 17, 18].includes(e.type) || e.rev)
           error =
             "Selecciona avenidas, convencionales o autovías sin reversible.";
         n.passing = !!value;
@@ -171,7 +171,7 @@ export function editBatch(
         cost = Math.max(0, value - e.lanes) * cfg.extra;
       }
       if (field === 3) {
-        if (![0, 1, 2, 3, 4, 5, 7].includes(e.type) || e.rev)
+        if (![0, 1, 2, 3, 4, 5, 7, 16, 17, 18].includes(e.type) || e.rev)
           error = "El tipo de vía no admite esta modificación de sentido.";
         n.lanes =
           value === 0 || value === (reversed ? 2 : 1) ? e.lanes || 1 : 0;
@@ -200,7 +200,11 @@ export function editBatch(
       }
       if (field === 8) {
         const type = [2, 3, 5][value];
-        if (![0, 2, 3, 4, 5, 7].includes(e.type) || e.rev || !e.lanes)
+        if (
+          ![0, 2, 3, 4, 5, 7, 16, 17, 18].includes(e.type) ||
+          e.rev ||
+          !e.lanes
+        )
           error = "Elige vías de superficie de doble sentido.";
         if (e.type !== type) {
           const old = defaults(e.type),

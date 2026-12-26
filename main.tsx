@@ -1,3 +1,4 @@
+import { constructionPlan, workNotices } from "./construction";
 import {
   BuildBubble,
   JunctionEditor,
@@ -24,6 +25,7 @@ import { layout, snap, type Preview } from "./interchanges";
 import { Waypoints } from "lucide-react";
 import { bonusNames } from "./challenges";
 import { Advanced, Environment, titles, CirclePreview } from "./advanced";
+import { RoadOptions } from "./road-options-ui";
 import { problem, ring, updatePair } from "./mobility";
 import type { Command } from "./operations";
 
@@ -278,6 +280,20 @@ function run(
         notify("Cola importante · Consulta Estadísticas → Colas");
         alert = stamp + 30000;
       }
+      const completedWorks = workNotices(get().state.ops.incidents).filter(
+        ({ event }) =>
+          event.project !== undefined &&
+          event.end <= d.s.time &&
+          !d.s.ops.incidents.some(
+            (a: { project?: number }) => a.project === event.project,
+          ),
+      );
+      if (completedWorks.length) {
+        const total = completedWorks.reduce((n, w) => n + w.links, 0);
+        notify(
+          `${completedWorks.length === 1 ? "Obra terminada" : "Obras terminadas"} · ${total} tramo${total === 1 ? "" : "s"} completado${total === 1 ? "" : "s"}`,
+        );
+      }
       if (d.s.ops.safety.accidents > get().state.ops.safety.accidents)
         notify(
           d.s.ops.safety.lastCause +
@@ -295,6 +311,13 @@ function run(
         !home
       )
         notify("Nueva infraestructura · " + d.s.region.facilities.at(-1).name);
+      if (d.s.region.development.grants > get().state.region.development.grants)
+        notify(
+          "Financiación regional · +" +
+            (d.s.region.development.grants -
+              get().state.region.development.grants) +
+            " monedas",
+        );
       if (d.s.region.scenarioWon && !get().state.region.scenarioWon)
         notify("Escenario completado · +2.000");
       w.cities = d.cities;
@@ -373,7 +396,7 @@ function preview(net: Net, cost: number, anchor?: number, title?: string) {
   if (!cost && anchor === undefined) return change(net, cost);
   set({ pending: { net, cost, anchor, title } });
 }
-function change(net: Net, cost: number, record = true) {
+function change(net: Net, cost: number, record = true, construction = record) {
   const issue = problem(net);
   if (issue && record) return notify(issue);
   if (!game.free && get().state.cash < cost && cost > 0)
@@ -391,7 +414,7 @@ function change(net: Net, cost: number, record = true) {
     .map(Number)
     .filter((i) => board.net[i] !== net[i]);
   board.change(net);
-  worker.postMessage({ changed, net, price: cost, save: true });
+  worker.postMessage({ changed, net, price: cost, construction, save: true });
   set({
     revision: get().revision + 1,
     path: [],
@@ -407,7 +430,7 @@ function undo(redo = false) {
       return notify("Saldo insuficiente");
     a.pop();
     b.push({ net: board.net, cost: -v.cost });
-    change(v.net, -v.cost, false);
+    change(v.net, -v.cost, false, redo);
   }
 }
 function focus(i: number) {
@@ -996,9 +1019,9 @@ function Roads() {
           {names.map(
             (l, i) =>
               (category === 0
-                ? [5, 3, 6, 14, 15]
+                ? [5, 3, 6, 14, 15, 17, 18]
                 : category === 1
-                  ? [0, 1, 2, 4, 7, 8, 9, 10]
+                  ? [0, 1, 2, 4, 7, 8, 9, 10, 16]
                   : [11, 12, 13, 14, 15]
               ).includes(i) && (
                 <button
@@ -1140,6 +1163,7 @@ function Roads() {
           anchor={path[0]}
           title="Rotonda"
           cost={circle.total}
+          works={constructionPlan(board.net, circle.next)}
           canBuild={canBuild(circle.total)}
           cancel={() => set({ path: [] })}
           confirm={confirmCircle}
@@ -1152,6 +1176,7 @@ function Roads() {
           cost={b.total}
           length={(path.length - 1) * cfg.km}
           speed={cfg.speed[road]}
+          works={constructionPlan(board.net, b.next)}
           canBuild={canBuild(b.total)}
           cancel={() => set({ path: [] })}
           confirm={confirmRoad}
@@ -1262,6 +1287,14 @@ function Inspector() {
           · {fmt(town.pop)} hab.
         </p>
       )}
+      <RoadOptions
+        key={i + "-" + (e?.to ?? "ciudad")}
+        w={board.w}
+        net={net}
+        i={i}
+        e={e}
+        preview={preview}
+      />
       <div className="row">
         {["Superficie", "Túnel", "Elevada"].map(
           (l, k) =>
@@ -1387,6 +1420,7 @@ function Inspector() {
             net={net}
             o={get().state.ops}
             apply={patch}
+            preview={preview}
           />
           <Advanced
             key={i + "-" + e.to}
@@ -1415,6 +1449,8 @@ function Inspector() {
                           "type",
                           "approach",
                           "aux",
+                          "climb",
+                          "turbo",
                           "ring",
                           "diameter",
                           "zone",
@@ -1423,6 +1459,11 @@ function Inspector() {
                           "startHour",
                           "endHour",
                           "panel",
+                          "guideTo",
+                          "variableLimit",
+                          "guardrail",
+                          "median",
+                          "overpass",
                           "passing",
                           "delivery",
                         ].includes(k),
@@ -1449,7 +1490,7 @@ function Inspector() {
                 type="range"
                 disabled={!j && (e.type === 6 || e.rev)}
                 min={j ? 5 : e.type === 5 ? 1 : 0}
-                max={j ? 130 : [5, 6].includes(e.type) ? 2 : 4}
+                max={j ? 130 : [5, 6, 17, 18].includes(e.type) ? 2 : 4}
                 step={j ? 5 : 1}
                 value={e[k]}
                 onChange={(a) => patch({ [k]: +a.target.value })}
@@ -1507,10 +1548,8 @@ function Inspector() {
               "parking",
               "cross",
               "bump",
-              "median",
               "radar",
               "barrier",
-              "overpass",
               "turn",
               "sidewalk",
             ] as const
@@ -1522,10 +1561,8 @@ function Inspector() {
                   "Aparcamiento",
                   "Paso de peatones",
                   "Badén",
-                  "Mediana",
                   "Radar · controla excesos",
                   "Barrera de acceso",
-                  "Paso a desnivel",
                   "Carril de giro (2+ carriles)",
                   "Aceras",
                 ][j]
@@ -1840,7 +1877,7 @@ function Game() {
             {s.ops.until ? Math.ceil(s.ops.until - s.time) + " s" : ""}
           </span>
         )}
-        {s.ops.incidents.map((ev) => (
+        {workNotices(s.ops.incidents).map(({ event: ev, links }) => (
           <button
             key={ev.id}
             onClick={() => {
@@ -1857,7 +1894,15 @@ function Game() {
               });
             }}
           >
-            {titles[ev.kind]} · {Math.ceil(ev.end - s.time)} s
+            {ev.project !== undefined
+              ? `Obra · ${links} tramo${links === 1 ? "" : "s"}`
+              : titles[ev.kind]}{" "}
+            ·{" "}
+            {Math.max(
+              0,
+              Math.ceil((ev.start > s.time ? ev.start : ev.end) - s.time),
+            )}{" "}
+            s{ev.start > s.time ? " para iniciar" : ""}
             {ev.loss ? " · −" + ev.loss : ""}
           </button>
         ))}
@@ -1974,6 +2019,8 @@ function Game() {
           <SafetyStats o={s.ops} free={free} />
           <RegionStats
             s={s}
+            w={w}
+            free={free}
             capture={() => send({ action: "compare", value: 0 })}
             focusFacility={(i) => {
               tool(4);
@@ -2109,6 +2156,7 @@ function App() {
           anchor={a.pending.anchor}
           title={a.pending.title ?? "Construcción"}
           cost={a.pending.cost}
+          works={constructionPlan(board.net, a.pending.net)}
           canBuild={a.free || a.state.cash >= a.pending.cost}
           cancel={() => set({ pending: null })}
           confirm={() => {
@@ -2125,6 +2173,12 @@ function App() {
           <section className="dialog">
             <header>Confirmar modificación</header>
             <p>Inversión · {a.pending.cost} monedas</p>
+            {!!constructionPlan(board.net, a.pending.net).duration && (
+              <p>
+                Obras · {constructionPlan(board.net, a.pending.net).duration} s
+                de simulación. Desvíos automáticos durante los cierres.
+              </p>
+            )}
             <p>
               Cambio semanal · {upkeep(a.pending.net) - upkeep(board.net)}{" "}
               monedas

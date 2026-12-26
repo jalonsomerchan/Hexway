@@ -122,19 +122,26 @@ export function pavement(c: C, net: Net, keys: number[]) {
             c.setLineDash([]);
           };
           if (e.type !== 8 && e.type !== 9) {
-            if (e.sidewalk || e.barrier)
+            if (e.sidewalk || e.barrier || e.guardrail)
               mark(
                 a.half + 0.018,
                 b.half + 0.018,
                 0.035,
-                e.barrier ? "#455260" : "#fff6d8",
+                e.barrier ? "#455260" : e.guardrail ? "#8093a2" : "#fff6d8",
               );
-            if (through && (edges[1].sidewalk || edges[1].barrier))
+            if (
+              through &&
+              (edges[1].sidewalk || edges[1].barrier || edges[1].guardrail)
+            )
               mark(
                 -a.half - 0.018,
                 -b.half - 0.018,
                 0.035,
-                edges[1].barrier ? "#455260" : "#fff6d8",
+                edges[1].barrier
+                  ? "#455260"
+                  : edges[1].guardrail
+                    ? "#8093a2"
+                    : "#fff6d8",
               );
             if (a.core || b.core) {
               strip(

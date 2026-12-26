@@ -1,4 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { equip, equipmentCosts, type EquipmentPatch } from "./equipment";
+import "./equipment.css";
+import type { ConstructionPlan } from "./construction";
 import { Check, X, Shield, Gauge } from "lucide-react";
 import { cfg as c, names } from "./config";
 import type { Board } from "./board";
@@ -15,6 +18,7 @@ export function BuildBubble({
   cost,
   length,
   speed,
+  works,
   canBuild,
   cancel,
   confirm,
@@ -25,6 +29,7 @@ export function BuildBubble({
   cost: number;
   length?: number;
   speed?: number;
+  works?: ConstructionPlan;
   canBuild: boolean;
   cancel: () => void;
   confirm: () => void;
@@ -81,7 +86,7 @@ export function BuildBubble({
     }
     place();
     return () => cancelAnimationFrame(frame);
-  }, [anchor, board, canBuild, cost, title, length, speed]);
+  }, [anchor, board, canBuild, cost, title, length, speed, works?.duration]);
   return (
     <div
       ref={box}
@@ -95,6 +100,15 @@ export function BuildBubble({
         {length !== undefined && <span>{length.toFixed(1)} km</span>}
         {speed !== undefined && <span>{speed} km/h</span>}
       </div>
+      {!!works?.duration && (
+        <small>
+          Obras · {works.duration} s ·{" "}
+          {works.closed ? `${works.closed} cerrados` : ""}
+          {works.partial
+            ? `${works.closed ? " · " : ""}${works.partial} parciales`
+            : ""}
+        </small>
+      )}
       {!canBuild && <small>Presupuesto insuficiente</small>}
       <div className="row">
         <button onClick={cancel} aria-label="Cancelar construcción">
@@ -179,6 +193,7 @@ export function RoadSafety({
   net,
   o,
   apply,
+  preview,
 }: {
   i: number;
   e: Edge;
@@ -186,7 +201,10 @@ export function RoadSafety({
   net: Net;
   o: Ops;
   apply: (p: Partial<Edge>) => void;
+  preview: (n: Net, cost: number) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
   const m = o.stats[i + "-" + e.to],
     stat = m ? observations(m) : null;
   const urban = w.cities.some(
@@ -196,6 +214,17 @@ export function RoadSafety({
   );
   const review = audit(w, net, i, e, m, o.weather, urban);
   const local = e.lanes > 0 && ![6, 8, 9, 12, 13, 15].includes(e.type);
+  const motor = e.lanes > 0 && ![8, 9].includes(e.type);
+  const load = m?.lanes.reduce((sum, n) => sum + n, 0) ?? 0;
+  const install = (changes: EquipmentPatch) => {
+    const plan = equip(net, i, e.to, changes);
+    setError(plan.error);
+    if (!plan.error) preview(plan.next, plan.total);
+  };
+  const pointed = w.cities.find((city) => city.i === e.guideTo);
+  const cities = w.cities
+    .filter((city) => city.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => dist(i % layer, a.i) - dist(i % layer, b.i));
   return (
     <details className="safety-card" open>
       <summary>
@@ -204,7 +233,7 @@ export function RoadSafety({
       <div className="quick-metrics">
         <span>
           <small>Límite</small>
-          <b>{posted(e)} km/h</b>
+          <b>{posted(e, 0, o.weather, load)} km/h</b>
         </span>
         <span>
           <small>Media real</small>
@@ -234,6 +263,9 @@ export function RoadSafety({
             <input
               type="checkbox"
               checked={!!e.raised}
+              disabled={
+                e.overpass || !!net[e.to]?.find((b) => b.to === i)?.overpass
+              }
               onChange={() =>
                 apply({
                   raised: !e.raised,
@@ -244,6 +276,107 @@ export function RoadSafety({
             />
           </label>
         </>
+      )}
+      {motor && (
+        <details className="equipment-options">
+          <summary>Equipamiento de la vía</summary>
+          <small>
+            Las protecciones y pasarelas se instalan en ambos sentidos; señales
+            por sentido.
+          </small>
+          <label>
+            Mediana ·{" "}
+            {e.median ? "Instalada" : equipmentCosts.median + " monedas"}
+            <input
+              type="checkbox"
+              checked={e.median}
+              disabled={e.type === 6}
+              onChange={() => install({ median: !e.median })}
+            />
+          </label>
+          <label>
+            Guardarraíl ·{" "}
+            {e.guardrail ? "Instalado" : equipmentCosts.guardrail + " monedas"}
+            <input
+              type="checkbox"
+              checked={!!e.guardrail}
+              onChange={() => install({ guardrail: !e.guardrail })}
+            />
+          </label>
+          <small>
+            Mediana y guardarraíles reducen el riesgo simulado. No bloquean el
+            acceso local.
+          </small>
+          {local && e.type !== 11 && (
+            <label>
+              Pasarela peatonal a desnivel ·{" "}
+              {e.overpass ? "Instalada" : equipmentCosts.overpass + " monedas"}
+              <input
+                type="checkbox"
+                checked={!!e.overpass}
+                onChange={() => install({ overpass: !e.overpass })}
+              />
+            </label>
+          )}
+          <b>Límite variable</b>
+          <small>
+            {e.variableLimit
+              ? "Panel instalado"
+              : equipmentCosts.variable + " monedas"}{" "}
+            · reduce el máximo anunciado con lluvia, niebla y/o densidad de
+            tráfico.
+          </small>
+          <div className="row wrap">
+            {["Fijo", "Meteorología", "Meteo y densidad"].map((label, k) => (
+              <button
+                key={k}
+                className={(e.variableLimit ?? 0) === k ? "active" : ""}
+                onClick={() => install({ variableLimit: k })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <details>
+            <summary>
+              Panel de dirección · {pointed?.name ?? "Sin destino"}
+            </summary>
+            <small>
+              {equipmentCosts.direction} monedas al instalar; orienta viajes
+              hacia la ciudad indicada sin alterar la velocidad física.
+            </small>
+            <input
+              aria-label="Buscar destino del panel"
+              placeholder="Buscar localidad"
+              value={query}
+              onChange={(v) => setQuery(v.target.value)}
+            />
+            {cities.length > 12 && (
+              <small>
+                Mostrando las 12 localidades más próximas de {cities.length};
+                usa la búsqueda para elegir otras.
+              </small>
+            )}
+            <div className="row wrap">
+              {cities.slice(0, 12).map((city) => (
+                <button
+                  key={city.i}
+                  className={city.i === e.guideTo ? "active" : ""}
+                  onClick={() => install({ guideTo: city.i })}
+                >
+                  {city.name}
+                </button>
+              ))}
+              <button
+                onClick={() => install({ guideTo: -1 })}
+                disabled={(e.guideTo ?? -1) < 0}
+              >
+                Retirar panel
+              </button>
+            </div>
+          </details>
+          {error && <small role="alert">{error}</small>}
+        </details>
       )}
       <b>Auditoría de seguridad</b>
       <small>

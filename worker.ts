@@ -48,7 +48,14 @@ function send(save = false, exit = false) {
                     const e = sim.net[a.p[a.k]]?.find(
                       (e) => e.to === a.p[a.k + 1],
                     );
-                    return e ? posted(e, a.l) : undefined;
+                    return e
+                      ? posted(
+                          e,
+                          a.l,
+                          s.ops.weather,
+                          sim.load[a.p[a.k] + "-" + a.p[a.k + 1]] || 0,
+                        )
+                      : undefined;
                   })(),
                 }
               : null;
@@ -92,7 +99,7 @@ onmessage = ({ data: d }) => {
         }
       }
     }
-    sim.edit(d.net, d.price, d.changed);
+    sim.edit(d.net, d.price, d.changed, d.construction ?? false);
   } else if (d.work) {
     if (sim.free || sim.state.cash >= d.work.length * cfg.repair)
       for (const [i, j] of d.work)

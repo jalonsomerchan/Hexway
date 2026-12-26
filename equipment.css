@@ -1,0 +1,14 @@
+.safety-card .equipment-options small {
+  color: #35535c;
+  line-height: 1.4;
+}
+.equipment-options input[aria-label="Buscar destino del panel"] {
+  width: 100%;
+  border: 1px solid #a9c5c6;
+  border-radius: 7px;
+  min-height: 34px;
+  color: #17374a;
+  background: #fff;
+  padding: 5px 8px;
+  box-sizing: border-box;
+}

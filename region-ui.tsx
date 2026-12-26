@@ -8,6 +8,10 @@ import {
   Route,
   X,
   ChartNoAxesCombined,
+  House,
+  Factory,
+  Hospital,
+  Target,
 } from "lucide-react";
 import {
   facilityNames,
@@ -20,6 +24,12 @@ import type { World } from "./world";
 import type { Net } from "./roads";
 import type { initial } from "./sim";
 import { driverNames } from "./safety";
+import {
+  average,
+  projectRewards,
+  type Project,
+  type TrafficMission,
+} from "./development";
 import { vehicles } from "./config";
 export type Trip = {
   id: number;
@@ -31,7 +41,7 @@ export type Trip = {
   profile?: number;
   limit?: number;
 };
-const icons = [Fuel, Coffee, Warehouse];
+const icons = [Fuel, Coffee, Warehouse, House, Factory, Hospital];
 export const placeName = (w: World, r: Regional, i: number) =>
   w.cities.find((a) => a.i === i)?.name ??
   r.facilities.find((f) => f.i === i)?.name ??
@@ -64,9 +74,16 @@ export function FacilityCard({
         <b>{f.visits} visitas</b>
       </div>
       <p>
-        {f.kind === 2
-          ? "Genera viajes de mercancías y retorno de camiones."
-          : "Atrae vehículos que viajan para repostar o descansar."}
+        {
+          [
+            "Atrae vehículos que viajan para repostar.",
+            "Atrae vehículos que viajan para descansar.",
+            "Genera viajes de mercancías y retorno de camiones.",
+            "Los residentes salen a trabajar a la ciudad y regresan al barrio.",
+            "Las empresas generan trayectos de reparto en camión y regreso.",
+            "Recibe visitas de pacientes y sus vehículos vuelven después a la ciudad.",
+          ][f.kind]
+        }
       </p>
       <div className="row">
         <button onClick={() => focus(f.city)}>
@@ -142,6 +159,23 @@ export function CityCard({
           ? s.region.event.label
           : "Demanda según hora y población"}
       </small>
+      {s.region.facilities.some((f) => f.city === i && f.kind >= 3) && (
+        <>
+          <h4>Desarrollo urbano</h4>
+          {s.region.facilities
+            .filter((f) => f.city === i && f.kind >= 3)
+            .map((f) => (
+              <button
+                key={f.i}
+                className="destination"
+                onClick={() => focus(f.i)}
+              >
+                {facilityNames[f.kind]} ·{" "}
+                {f.connected ? "Conectado" : "Sin acceso"} <MapPin size={14} />
+              </button>
+            ))}
+        </>
+      )}
       <h4>Principales destinos</h4>
       {destinations.length ? (
         destinations.map(({ ids, n }) => (
@@ -219,10 +253,14 @@ export function RegionStats({
   s,
   capture,
   focusFacility,
+  w,
+  free,
 }: {
   s: ReturnType<typeof initial>;
   capture: () => void;
   focusFacility: (i: number) => void;
+  w: World;
+  free: boolean;
 }) {
   const r = s.region,
     b = r.baseline,
@@ -258,6 +296,7 @@ export function RegionStats({
           <b>{r.tollIncome}</b>
         </span>
       </div>
+      <Missions s={s} w={w} free={free} focus={focusFacility} />
       <h4>Infraestructuras</h4>
       {r.facilities.length ? (
         r.facilities.map((f) => (
@@ -309,5 +348,121 @@ export function RegionStats({
         </p>
       )}
     </div>
+  );
+}
+
+function Missions({
+  s,
+  w,
+  free,
+  focus,
+}: {
+  s: ReturnType<typeof initial>;
+  w: World;
+  free: boolean;
+  focus: (i: number) => void;
+}) {
+  const d = s.region.development;
+  const reward = (project: Project) =>
+    free ? "" : " · +" + projectRewards[project] + " monedas";
+  const status = (project: Project) =>
+    d.won.includes(project) ? "status-ok" : "";
+  const city = (i: number) => w.cities.find((c) => c.i === i)?.name ?? "Ciudad";
+  const hospital = s.region.facilities.find((f) => f.i === d.hospital);
+  const served = s.region.facilities.filter(
+    (f) => f.kind !== 5 && f.connected && f.visits >= 3,
+  ).length;
+  function traffic(project: "travel" | "congestion", m: TrafficMission | null) {
+    const label =
+      project === "travel"
+        ? "Acortar viaje entre ciudades"
+        : "Descongestionar acceso";
+    const field = project === "travel" ? "seconds" : "delay";
+    const factor = project === "travel" ? 0.9 : 0.8;
+    return (
+      <div key={project}>
+        <p className={status(project)}>
+          <b>{label}</b>
+          {reward(project)}
+        </p>
+        {!m ? (
+          <small>
+            {project === "travel"
+              ? "Esperando 12 viajes comparables de al menos 8 s de media."
+              : "Esperando 12 llegadas desde la misma ciudad con al menos 2 s de demora media."}
+          </small>
+        ) : (
+          <>
+            <button className="destination" onClick={() => focus(m.to)}>
+              {city(m.from) + " → "}
+              {city(m.to)} <MapPin size={14} />
+            </button>
+            <small>
+              Referencia: {average(m.before, field).toFixed(1)} s · objetivo: ≤{" "}
+              {(average(m.before, field) * factor).toFixed(1)} s.
+            </small>
+            <small>
+              {m.won ? "Completada" : m.after.n + "/12 nuevos viajes"} · media
+              actual{" "}
+              {m.after.n ? average(m.after, field).toFixed(1) + " s" : "—"}
+            </small>
+            {project === "congestion" && (
+              <small>
+                Sin aumentar la duración total media más de un 10 %.
+              </small>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+  return (
+    <section aria-label="Misiones y financiación">
+      <h4>
+        <Target size={16} /> Misiones y financiación
+      </h4>
+      <p className={status("hospital")}>
+        <b>Conectar hospital</b>
+        {reward("hospital")}
+      </p>
+      {hospital ? (
+        <button className="destination" onClick={() => focus(hospital.i)}>
+          {hospital.name} · {Math.min(6, hospital.visits)}/6 visitas
+          {hospital.connected ? "" : " · Sin acceso"} <MapPin size={14} />
+        </button>
+      ) : (
+        <small>El hospital aparecerá al comenzar el desarrollo regional.</small>
+      )}
+      {d.won.includes("hospital") && (
+        <small className="status-ok">Completada</small>
+      )}
+      <p className={status("connection")}>
+        <b>Conectividad regional</b>
+        {reward("connection")}
+      </p>
+      <small>
+        {Math.min(3, served)}/3 instalaciones conectadas con al menos 3 visitas
+        completadas cada una.
+      </small>
+      {d.won.includes("connection") && (
+        <small className="status-ok">Completada</small>
+      )}
+      {traffic("travel", d.travel)}
+      {traffic("congestion", d.congestion)}
+      {!free && (
+        <p>
+          Financiación conseguida:{" "}
+          <b>
+            {(d.grants + s.ops.safety.bonus).toLocaleString("es-ES")} monedas
+          </b>{" "}
+          (incluye seguridad vial).
+        </p>
+      )}
+      {free && (
+        <small>
+          Modo libre: se registran los objetivos sin premios monetarios.
+        </small>
+      )}
+    </section>
   );
 }

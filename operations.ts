@@ -1,3 +1,6 @@
+import { activeClosures } from "./construction.ts";
+import { refreshFacilities } from "./region.ts";
+import { alternative } from "./challenges.ts";
 import {
   safetyLedger,
   posted,
@@ -22,6 +25,8 @@ export type Event = {
   id: number;
   cause?: string;
   loss?: number;
+  project?: number; // capital works sharing the same finish time
+  started?: boolean;
 };
 export type Metric = {
   day: number;
@@ -119,14 +124,28 @@ export function command(
   }
   const e = net[i]?.find((a) => a.to === j);
   if (!e) return;
-  const existing = o.incidents.find((a) => pair(a.i, a.j) === pair(i, j));
-  if (action === "clear" && sim.free && existing) {
-    existing.end = t;
-    existing.start = Math.min(t, existing.start);
+  const existing = o.incidents.find(
+    (a) =>
+      pair(a.i, a.j) === pair(i, j) &&
+      (action !== "finishConstruction" || a.project !== undefined),
+  );
+  if (
+    (action === "clear" || action === "finishConstruction") &&
+    sim.free &&
+    existing
+  ) {
+    for (const ev of o.incidents)
+      if (
+        ev === existing ||
+        (existing.project && ev.project === existing.project)
+      ) {
+        ev.end = t;
+        ev.start = Math.min(t, ev.start);
+      }
     tick(sim);
     return;
   }
-  if (existing || action === "clear") return;
+  if (existing || action === "clear" || action === "finishConstruction") return;
   const work = action === "work" || action === "later";
   if (!work && !sim.free && action !== "random") return;
   const cost = work ? c.repair * (value === 2 ? 2 : 1) : 0;
@@ -168,7 +187,9 @@ export function command(
 function activate(sim: Sim, ev: Event) {
   const { i, j, closed } = ev,
     s = sim.state;
-  sim.blocked[pair(i, j)] = closed;
+  ev.started = true;
+  const k = pair(i, j);
+  sim.blocked[k] = Math.max(sim.blocked[k] ?? 0, closed);
   sim.divert(i, j);
   if (ev.kind === 2) return;
   const bases = sim.w.cities.filter((b) => sim.net[b.i]);
@@ -255,9 +276,11 @@ export function tick(sim: Sim) {
   const s = sim.state,
     o = s.ops,
     t = s.time;
+  let reopened = false,
+    constructionFinished = false;
+  const finished: number[] = [];
   for (const ev of [...o.incidents]) {
-    const { i, j } = ev,
-      k = pair(i, j);
+    const { i, j } = ev;
     if (t >= ev.end || !sim.net[i]?.some((e) => e.to === j)) {
       if (ev.kind === 2 && t >= ev.end) {
         metric(o, i, j, t).wear = 0;
@@ -270,10 +293,26 @@ export function tick(sim: Sim) {
       )
         o.resolved++;
       o.incidents.splice(o.incidents.indexOf(ev), 1);
-      delete sim.blocked[k];
-      sim.cache.clear();
-      s.cars = s.cars.filter((a) => a.rescue !== ev.id);
-    } else if (t >= ev.start && !sim.blocked[k]) activate(sim, ev);
+      reopened = true;
+      if (ev.project !== undefined) {
+        constructionFinished = true;
+        finished.push(i, j);
+      }
+      if (ev.kind !== 2) s.cars = s.cars.filter((a) => a.rescue !== ev.id);
+    } else if (t >= ev.start && !ev.started) activate(sim, ev);
+  }
+  if (reopened) {
+    sim.blocked = activeClosures(o.incidents, t, sim.net);
+    sim.cache.clear();
+    if (constructionFinished) {
+      refreshFacilities(sim);
+      if (
+        !sim.free &&
+        !o.goals.alternative &&
+        alternative(sim.net, sim.w, finished, sim.blocked)
+      )
+        o.goals.alternative = true;
+    }
   }
   if (o.dispatch.length)
     o.dispatch = o.dispatch.filter((a) => {
@@ -333,7 +372,7 @@ export function sample(sim: Sim) {
   if (
     o.autoRepair &&
     worst >= c.repairAt &&
-    !o.incidents.some((a) => a.kind === 2)
+    !o.incidents.some((a) => a.kind === 2 && a.project === undefined)
   )
     command(sim, { action: "later", value: 1, i: repair[0], j: repair[1] });
   let candidate: { car: Car; risk: number; cause: string } | undefined;
@@ -398,14 +437,17 @@ export function sample(sim: Sim) {
         junction,
         gapRisk + brakingRisk,
         a.l,
+        sim.load[key(i, j)] || 0,
       );
       m.speedSamples = (m.speedSamples ?? 0) + 1;
       m.speedTotal = (m.speedTotal ?? 0) + a.s;
-      m.violations = (m.violations ?? 0) + Number(a.s > posted(e, a.l) + 1);
+      m.violations =
+        (m.violations ?? 0) +
+        Number(a.s > posted(e, a.l, o.weather, sim.load[key(i, j)] || 0) + 1);
       m.riskTotal = (m.riskTotal ?? 0) + risk;
       if (a.s > 8 && !(sim.blocked[pair(i, j)] ?? 0)) {
         const cause =
-          a.s > posted(e, a.l) + 3
+          a.s > posted(e, a.l, o.weather, sim.load[key(i, j)] || 0) + 3
             ? "Exceso de velocidad"
             : junction && rule !== 1 && rule !== 3
               ? "Cruce y visibilidad"

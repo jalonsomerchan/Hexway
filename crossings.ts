@@ -24,12 +24,19 @@ export function chooseCrossing(
       if (j < i || [6, 8, 9, 11, 12, 13].includes(e.type)) continue;
       const back = net[j]?.find((f) => f.to === i);
       if (!back) continue;
+      const separated = e.overpass || back.overpass;
       const marked = e.cross || e.raised || e.overpass,
         reverse = back.cross || back.raised || back.overpass;
       if (
+        !separated &&
         !marked &&
         !reverse &&
-        (e.barrier || back.barrier || e.median || back.median)
+        (e.barrier ||
+          back.barrier ||
+          e.median ||
+          back.median ||
+          e.guardrail ||
+          back.guardrail)
       )
         continue;
       choices.push({
@@ -37,7 +44,7 @@ export function chooseCrossing(
         j,
         at: marked ? 11 / 32 : reverse ? 21 / 32 : 0.5,
         start: time,
-        raised: marked ? e.overpass : back.overpass,
+        raised: separated,
       });
     }
   }

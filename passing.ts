@@ -12,7 +12,8 @@ export type Pass = {
 export const spacing = (a: Car, b: Car, weather: number) =>
   (c.lengths[a.v] + c.lengths[b.v]) / 2 +
   c.clearanceGap * c.weatherGap[weather];
-export const preferred = (a: Car, e: Edge) => targetSpeed(a, e);
+export const preferred = (a: Car, e: Edge, weather = 0, load = 0) =>
+  targetSpeed(a, e, weather, load);
 export function consider(
   a: Car,
   b: Car,
@@ -29,8 +30,11 @@ export function consider(
     j = p[k + 1],
     e = net[i].find((f) => f.to === j)!;
   const target = e.lanes > 1 ? 1 : -2,
-    fast = Math.min(preferred(a, e), e.limits[target] || Infinity),
-    slow = preferred(b, e);
+    fast = Math.min(
+      preferred(a, e, weather, load[key(i, j)] || 0),
+      e.limits[target] || Infinity,
+    ),
+    slow = preferred(b, e, weather, load[key(i, j)] || 0);
   if (
     fast - slow < c.passDelta ||
     a.v >= 4 ||
