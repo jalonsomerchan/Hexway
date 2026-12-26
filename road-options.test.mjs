@@ -140,7 +140,7 @@ test("tres nuevas plantillas verificadas en todas las orientaciones y tamaños",
             assert.ok(
               Object.values(b.next)
                 .flat()
-                .some((e) => e.type === 3 && e.lanes === 2),
+                .some((e) => e.type === 23 && e.lanes === 2),
             );
           if (kind === 9)
             assert.ok(
@@ -160,7 +160,7 @@ test("vías de servicio paralelas sin convertir la autovía o conectar a nivel",
       .map(Number)
       .filter((i) => !net[i]);
     assert.equal(service.length, row.length);
-    assert.ok(service.every((i) => b.next[i].every((e) => e.type === 7)));
+    assert.ok(service.every((i) => b.next[i].every((e) => e.type === 2)));
     assert.ok(route(b.next, service[0], service.at(-1), 0).length > 1);
   }
 });
@@ -191,7 +191,7 @@ test("travesía, variante y circunvalación tienen perfiles y accesos distintos"
     Object.values(r.next).every(
       (edges) =>
         edges.length === 2 &&
-        edges.every((e) => e.type === 18 && e.lanes === 2),
+        edges.every((e) => e.type === 23 && e.lanes === 2),
     ),
   );
   const reserve = { ...world, t: world.t.slice() };

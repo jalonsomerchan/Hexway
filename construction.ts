@@ -5,13 +5,6 @@ import { route } from "./roads.ts";
 
 // Construction is a capital expenditure, separate from paid conservation.
 // Time is measured in simulation seconds; a pause never advances a project.
-export const constructionConfig = {
-  minimum: 10,
-  maximum: 100,
-  base: 6,
-  sqrtFactor: 4,
-  infrastructureFactor: 2,
-} as const;
 const structure = (e?: Edge) =>
   e &&
   [
@@ -36,21 +29,47 @@ export type ConstructionLink = {
 export type ConstructionPlan = {
   links: ConstructionLink[];
   affected: Set<string>;
+  instant: Set<string>;
   duration: number;
   closed: number;
   partial: number;
 };
-function weight(e: Edge) {
-  return Math.max(
-    1,
-    e.type === 12
-      ? 5
-      : [11, 13].includes(e.type)
-        ? 4
-        : e.type === 6 || e.ring
-          ? 3
-          : 1,
-    e.lanes,
+// Calibrated simulated seconds: fixed preparation + scale with route length.
+export const constructionRate: Record<number, number> = {
+  20: 0,
+  21: 0.45,
+  2: 0.75,
+  19: 1.15,
+  22: 1.8,
+  23: 2.7,
+  6: 4,
+  24: 5.5,
+  11: 4.5,
+  12: 6,
+  13: 4.5,
+  14: 2.4,
+  15: 2.5,
+};
+export function weight(e: Edge) {
+  const base = constructionRate[e.type] ?? 1;
+  if (base === 0 && !e.ring && !e.overpass) return 0;
+  const terrain =
+    e.ground === 3 ? 1.45 : [2, 4, 5, 6].includes(e.ground) ? 1.2 : 1;
+  return (
+    Math.max(base, e.ring ? 2.4 : 0, e.overpass ? 4.5 : 0) *
+    terrain *
+    (1 + Math.max(0, e.lanes - 1) * 0.2)
+  );
+}
+export function constructionDuration(weights: number[]) {
+  if (!weights.length) return 0;
+  const max = weights.reduce((n, w) => Math.max(n, w), 0);
+  return Math.min(
+    300,
+    Math.ceil(
+      3 * max +
+        4 * Math.sqrt(weights.reduce((a, b) => a + b, 0)) * Math.sqrt(max),
+    ),
   );
 }
 export function constructionPlan(
@@ -70,6 +89,7 @@ export function constructionPlan(
     }
   }
   const affected = new Set<string>(),
+    instant = new Set<string>(),
     links: ConstructionLink[] = [];
   for (const [k, [i, j]] of pairs) {
     const old = [
@@ -97,31 +117,23 @@ export function constructionPlan(
     const live = next.flatMap((e, n) => (e?.lanes ? [{ e, old: old[n] }] : []));
     const partial =
       live.length > 0 && live.every(({ e, old }) => old?.lanes && e.lanes >= 2);
+    const work = Math.max(...next.filter((e): e is Edge => !!e).map(weight));
+    if (!work) {
+      instant.add(k);
+      continue;
+    }
     links.push({
       i,
       j,
       closed: partial ? 1 : 99,
-      weight: Math.max(...next.filter((e): e is Edge => !!e).map(weight)),
+      weight: work,
     });
   }
-  const total = links.reduce((n, l) => n + l.weight, 0);
   return {
     links,
     affected,
-    duration: links.length
-      ? Math.min(
-          constructionConfig.maximum,
-          Math.max(
-            constructionConfig.minimum,
-            Math.ceil(
-              constructionConfig.base +
-                constructionConfig.sqrtFactor * Math.sqrt(total) +
-                constructionConfig.infrastructureFactor *
-                  Math.max(...links.map((l) => l.weight)),
-            ),
-          ),
-        )
-      : 0,
+    instant,
+    duration: constructionDuration(links.map((l) => l.weight)),
     closed: links.filter((l) => l.closed === 99).length,
     partial: links.filter((l) => l.closed !== 99).length,
   };

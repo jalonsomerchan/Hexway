@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import type { Edge, Net } from "./roads.ts";
 
 export const equipmentCosts = {
@@ -55,11 +56,11 @@ export function equip(net: Net, i: number, j: number, patch: EquipmentPatch) {
       patch.median)
   )
     return fail("Equipamiento para vías motorizadas");
-  if (patch.median === false && [edge, back].some((e) => e.type === 6))
+  if (patch.median === false && [edge, back].some((e) => isMotorway(e.type)))
     return fail("La autovía mantiene su mediana");
   if (
     patch.overpass &&
-    [edge, back].some((e) => [6, 8, 9, 11, 12, 13, 15].includes(e.type))
+    [edge, back].some((e) => [6, 8, 9, 11, 12, 13, 15, 24].includes(e.type))
   )
     return fail(
       "Pasarela disponible en carreteras de superficie con acceso local",

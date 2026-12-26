@@ -25,7 +25,7 @@ try {
     await exact("Comenzar partida").click();
     await page.waitForTimeout(500);
     await title("Carreteras").click();
-    await exact("Enlaces de autovía").click();
+    await exact("Predefinidas").click();
     await page.locator(".catalog button").nth(2).click();
     const center = [width / 2, height * 0.34];
     await page.mouse.click(...center);

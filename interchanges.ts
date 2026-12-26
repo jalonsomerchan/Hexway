@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { cfg } from "./config.ts";
 import { defaults, side, route, cost, type Net } from "./roads.ts";
 import { layer, near, X, Y, type World } from "./world.ts";
@@ -12,7 +13,7 @@ export const titles = [
   "Trompeta",
   "Trébol completo",
   "Enlace parcial",
-  "Diamante con avenida 2+2",
+  "Diamante con vía rápida 2+2",
   "Diamante con glorietas turbo",
   "Enlace direccional en T",
 ];
@@ -33,7 +34,7 @@ export type Preview = {
 export function snap(net: Net, i: number) {
   let candidates = [i, ...near(i), ...near(i).flatMap(near)];
   for (const node of candidates) {
-    const e = net[node]?.find((e) => e.type === 6);
+    const e = net[node]?.find((e) => isMotorway(e.type));
     if (e) return { center: node, rotation: side(node, e.to) % 3 };
   }
   return { center: i, rotation: 0 };
@@ -54,7 +55,7 @@ export function design({ kind, size }: Layout) {
   if (kind >= 2 && kind !== 7)
     parts.push({
       points: axis(kind === 5 || kind === 10 ? -s : -extent, extent, true),
-      type: clover ? 6 : kind === 8 ? 3 : 5,
+      type: clover ? 6 : kind === 8 ? 23 : 22,
       upper: true,
     });
   const add = (p: Coord[], upper = false) => {
@@ -73,7 +74,7 @@ export function design({ kind, size }: Layout) {
   if (kind < 2 || kind === 7) {
     if (kind !== 1) corner(1, 1, s, true);
     if (kind !== 0) corner(-1, 1, s, false);
-    parts.push({ points: axis(s, extent, true), type: 5, upper: false });
+    parts.push({ points: axis(s, extent, true), type: 22, upper: false });
   } else if (kind === 4) {
     rings.push([0, 0]);
     for (const sign of [-1, 1]) {
@@ -154,7 +155,7 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
     if (part.type === 15) ramps.push(p);
   }
   for (const [idx, p] of paths.entries()) {
-    const type = parts[idx].type;
+    const partType = parts[idx].type;
     for (let k = 1; k < p.length; k++) {
       const a = p[k - 1],
         b = p[k],
@@ -173,6 +174,8 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
       }
       occupied.add(tok);
       const old = net[a]?.find((e) => e.to === b);
+      const type =
+        isMotorway(partType) && isMotorway(old?.type) ? old!.type : partType;
       const preserve = old?.type === type && (type !== 15 || old.lanes === 1);
       if (old && !preserve) preview.remove.push(link);
       else preview.links.push(link);
@@ -237,13 +240,15 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
       const i = start ? ramp[0] : ramp.at(-1)!,
         other = start ? ramp[1] : ramp.at(-2)!;
       const row = next[i];
-      if (!row?.some((e) => e.type === 6)) continue;
+      if (!row?.some((e) => isMotorway(e.type))) continue;
       const loop =
         kind === 6 &&
         ramp.length === 6 &&
         Math.abs(paths[0].indexOf(i) - extent) !== s &&
         Math.abs(paths[1].indexOf(i) - extent) !== s;
-      const axis = paths.find((p, k) => parts[k].type === 6 && p.includes(i));
+      const axis = paths.find(
+        (p, k) => isMotorway(parts[k].type) && p.includes(i),
+      );
       if (!axis) {
         error = "La rampa coincide con otra autovía. Cambia la posición.";
         preview.bad.push([i, i]);
@@ -254,17 +259,17 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
       const allowed = axis[pos + (loop ? 1 : -1) * towardsCenter];
       if (start && next[allowed]) {
         next[allowed] = next[allowed].map((e) => {
-          if (e.to !== i || e.type !== 6 || e.aux) return e;
+          if (e.to !== i || !isMotorway(e.type) || e.aux) return e;
           total += cfg.extra;
           return { ...e, aux: -1, paid: e.paid + cfg.extra };
         });
       }
       next[i] = row.map((e) => {
-        if (!start && e.to === allowed && e.type === 6 && !e.aux) {
+        if (!start && e.to === allowed && isMotorway(e.type) && !e.aux) {
           total += cfg.extra;
           return { ...e, aux: 1, paid: e.paid + cfg.extra };
         }
-        if (start && e.type === 6 && e.to !== allowed)
+        if (start && isMotorway(e.type) && e.to !== allowed)
           return { ...e, ban: e.ban | (1 << side(i, other)) };
         if (!start && e.to === other)
           return {

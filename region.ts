@@ -275,8 +275,8 @@ export function prepareScenario(w: World, scenario: number) {
       b = w.cities
         .slice(1)
         .sort((a, b) => dist(a.i, w.cities[0].i) - dist(b.i, w.cities[0].i))[0];
-    const p = plan(w, a.i, b.i, 5);
-    net = build(w, net, p, 5).next;
+    const p = plan(w, a.i, b.i, 19);
+    net = build(w, net, p, 19).next;
     if (scenario === 1) {
       // A low-speed bottleneck with a signal creates a useful starting challenge.
       for (

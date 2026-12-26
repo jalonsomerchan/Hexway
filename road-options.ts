@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { problem, ring, segment, updatePair } from "./mobility.ts";
 import { build, side, type Edge, type Net } from "./roads.ts";
 import { layer, near, X, Y, type World } from "./world.ts";
@@ -12,7 +13,7 @@ function checked(result: { next: Net; total: number }): Result {
   return { ...result, error: problem(result.next) };
 }
 export function auxEligible(net: Net, i: number, e: Edge, mode: number) {
-  if (e.type !== 6 || !e.lanes || !mode) return false;
+  if (!isMotorway(e.type) || !e.lanes || !mode) return false;
   // A merge must enter the selected direction from an actual one-way ramp.
   if (mode === 1)
     return (net[i] ?? []).some((r) => {
@@ -35,7 +36,7 @@ export function installAux(
   e: Edge,
   mode: -1 | 0 | 1,
 ): Result {
-  if (e.type !== 6 || (mode !== 0 && !auxEligible(net, i, e, mode)))
+  if (!isMotorway(e.type) || (mode !== 0 && !auxEligible(net, i, e, mode)))
     return reject(
       net,
       "Selecciona la autovía justo antes de una salida o después de una incorporación.",
@@ -79,7 +80,7 @@ export function configureT(net: Net, i: number, stop = false): Result {
     arms.length !== 3 ||
     arms.some(
       (e) =>
-        [6, 8, 9, 15].includes(e.type) ||
+        [6, 8, 9, 15, 24].includes(e.type) ||
         e.ring ||
         !e.lanes ||
         !net[e.to]?.some((f) => f.to === i && f.lanes),
@@ -123,7 +124,11 @@ export function serviceParallel(
   direction: -1 | 1,
   whole = false,
 ): Result {
-  if (i >= layer || j >= layer || net[i]?.find((e) => e.to === j)?.type !== 6)
+  if (
+    i >= layer ||
+    j >= layer ||
+    !isMotorway(net[i]?.find((e) => e.to === j)?.type)
+  )
     return reject(net, "Selecciona un tramo de autovía en superficie.");
   const links = whole ? segment(net, i, j) : [[i, j]];
   const path = [links[0][0], ...links.map((a) => a[1])];
@@ -136,7 +141,7 @@ export function serviceParallel(
       (a) =>
         !valid(w, a) ||
         path.includes(a) ||
-        net[a]?.some((e) => e.type === 6 || e.type === 15),
+        net[a]?.some((e) => isMotorway(e.type) || e.type === 15),
     )
   )
     return reject(
@@ -146,14 +151,17 @@ export function serviceParallel(
   if (
     service.some(
       (a, k) =>
-        k > 0 && net[service[k - 1]]?.some((e) => e.to === a && e.type !== 7),
+        k > 0 &&
+        net[service[k - 1]]?.some(
+          (e) => e.to === a && ![7, 2].includes(e.type),
+        ),
     )
   )
     return reject(
       net,
       "El margen seleccionado ya tiene otra carretera. Conéctala manualmente.",
     );
-  return checked(build(w, net, service, 7));
+  return checked(build(w, net, service, 2));
 }
 export function bypassRing(
   w: World,
@@ -174,7 +182,9 @@ export function bypassRing(
   if (
     path.at(-1) !== path[0] ||
     path.some(
-      (a) => !valid(w, a) || net[a]?.some((e) => e.type === 6 || e.type === 15),
+      (a) =>
+        !valid(w, a) ||
+        net[a]?.some((e) => isMotorway(e.type) || e.type === 15),
     )
   )
     return reject(
@@ -184,12 +194,13 @@ export function bypassRing(
   if (
     path.some(
       (a, k) =>
-        k > 0 && net[path[k - 1]]?.some((e) => e.to === a && e.type !== 18),
+        k > 0 &&
+        net[path[k - 1]]?.some((e) => e.to === a && ![18, 23].includes(e.type)),
     )
   )
     return reject(
       net,
       "La circunvalación sustituiría una carretera existente. Usa el trazado manual.",
     );
-  return checked(build(w, net, path, 18));
+  return checked(build(w, net, path, 23));
 }

@@ -10,7 +10,7 @@ import {
   Route,
   Milestone,
 } from "lucide-react";
-import { cfg, vehicles } from "./config";
+import { cfg, vehicles, names } from "./config";
 import { type World } from "./world";
 import type { Net } from "./roads";
 import {
@@ -95,11 +95,13 @@ export function Catalog({
   center,
   params,
   setParams,
+  selectRoads,
 }: Common & {
   w: World;
   center: number;
   params: Layout;
   setParams: (v: Layout) => void;
+  selectRoads: (road: number) => void;
 }) {
   const plan = useMemo(
     () => (center < 0 ? null : prefab(w, net, center, params)),
@@ -115,11 +117,16 @@ export function Catalog({
   return (
     <section className="roads toolbox">
       <header>
-        Enlaces de autovía
+        Predefinidas · Enlaces de autovía
         <button onClick={close}>
           <X />
         </button>
       </header>
+      <div className="categories">
+        <button onClick={() => selectRoads(20)}>Carreteras</button>
+        <button onClick={() => selectRoads(8)}>Estructuras</button>
+        <button className="chosen">Predefinidas</button>
+      </div>
       <div
         className="cards catalog"
         onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
@@ -220,16 +227,7 @@ const choices = [
   ["Libre", "STOP", "Ceda", "Semáforo"],
   ["Prohibir", "Permitir"],
   ["Ahora", "Medianoche"],
-  [
-    "Urbana",
-    "Avenida",
-    "Convencional",
-    "Secundaria",
-    "Tierra",
-    "Cemento",
-    "Nacional",
-    "Vía rápida",
-  ],
+  [...[2, 3, 5, 19, 20, 21, 22, 23].map((i) => names[i])],
 ];
 export function Batch({
   net,
@@ -339,7 +337,7 @@ export function Batch({
                 className={variant(field === k)}
                 onClick={() => {
                   fieldSet(k);
-                  val([70, 1, 2, 0, 0, 0, 0, 0, 1][k]);
+                  val([70, 1, 2, 0, 0, 0, 0, 0, 0][k]);
                   pick(0);
                 }}
               >
@@ -391,15 +389,18 @@ export function Batch({
                 {value} km/h
               </>
             ) : (
-              choices[field].map(
-                (l, k) =>
-                  l && (
+              (field === 8
+                ? [4, 5, 0, 3, 6, 7]
+                : choices[field].map((_, k) => k)
+              ).map(
+                (k) =>
+                  choices[field][k] && (
                     <button
-                      key={l}
+                      key={k}
                       className={variant(value === k)}
                       onClick={() => val(k)}
                     >
-                      {l}
+                      {choices[field][k]}
                     </button>
                   ),
               )

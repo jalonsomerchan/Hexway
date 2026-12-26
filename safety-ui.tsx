@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { roadProfile, roadSafetyGrade } from "./road-classes";
 import { useEffect, useRef, useState } from "react";
 import { equip, equipmentCosts, type EquipmentPatch } from "./equipment";
@@ -110,6 +111,7 @@ export function BuildBubble({
             : ""}
         </small>
       )}
+      {works && !works.duration && <small>Construcción inmediata</small>}
       {!canBuild && <small>Presupuesto insuficiente</small>}
       <div className="row">
         <button onClick={cancel} aria-label="Cancelar construcción">
@@ -137,7 +139,7 @@ export function JunctionEditor({
   if (
     incoming.length < 2 ||
     (net[i]?.length ?? 0) < 3 ||
-    net[i].some((e) => e.ring || e.type === 6)
+    net[i].some((e) => e.ring || isMotorway(e.type))
   )
     return null;
   return (
@@ -214,7 +216,7 @@ export function RoadSafety({
       dist(city.i, e.to % layer) <= c.radius,
   );
   const review = audit(w, net, i, e, m, o.weather, urban);
-  const local = e.lanes > 0 && ![6, 8, 9, 12, 13, 15].includes(e.type);
+  const local = e.lanes > 0 && ![6, 8, 9, 12, 13, 15, 24].includes(e.type);
   const motor = e.lanes > 0 && ![8, 9].includes(e.type);
   const load = m?.lanes.reduce((sum, n) => sum + n, 0) ?? 0;
   const install = (changes: EquipmentPatch) => {
@@ -332,7 +334,7 @@ export function RoadSafety({
             <input
               type="checkbox"
               checked={e.median}
-              disabled={e.type === 6}
+              disabled={isMotorway(e.type)}
               onChange={() => install({ median: !e.median })}
             />
           </label>

@@ -1,3 +1,4 @@
+import { roadCatalog, structureCatalog, isMotorway } from "./config.ts";
 import { CityModal, CityDirectory } from "./city-modal";
 import type { CityActive } from "./city-stats";
 import { roadProfile, roadSafetyGrade, ruralSurface } from "./road-classes";
@@ -122,7 +123,7 @@ const use = create(() => ({
     seed: 0,
     n: defaultMapSize,
     free: false,
-    road: 5,
+    road: 19,
     cheap: false,
     path: [] as number[],
     cell: -1,
@@ -404,7 +405,7 @@ function demo(seed = 0) {
     [0, 6],
   ]) {
     let p = plan(w, a[i].i, a[j].i, 5);
-    net = build(w, net, p, 5).next;
+    net = build(w, net, p, 19).next;
   }
   run(w, net, true);
 }
@@ -1016,7 +1017,7 @@ function Roads() {
     [2, 2],
   ];
   const [outbound, inbound] = profiles[profile];
-  if ([5, 19, 22].includes(road) && profile && path.length > 1) {
+  if ([2, 19, 22].includes(road) && profile && path.length > 1) {
     const plan = updatePair(
       b.next,
       path.slice(1).map((j, k) => [path[k], j]),
@@ -1026,10 +1027,18 @@ function Roads() {
     b.next = plan.next;
     b.total += plan.total;
   }
-  const [category, group] = useState(0),
-    [size, resize] = useState(1),
+  const category = structureCatalog.includes(road) ? 1 : 0;
+  const [size, resize] = useState(1),
     [count, resizeLanes] = useState(1),
     circle = ring(board.net, path[0], count, size);
+  const works =
+    path.length > 1
+      ? constructionPlan(
+          board.net,
+          b.next,
+          path.flatMap((i) => [i, i + layer, i + 2 * layer]),
+        )
+      : undefined;
   const canBuild = (cost: number) => free || state.cash >= cost;
   const confirmRoad = () => change(b.next, b.total);
   const confirmCircle = () => change(circle.next, circle.total);
@@ -1038,7 +1047,7 @@ function Roads() {
       <section className="roads">
         <header>
           {names[road]}
-          {[5, 19, 22].includes(road) && (
+          {[2, 19, 22].includes(road) && (
             <button
               title="Cambiar carriles por sentido"
               className="profile"
@@ -1047,107 +1056,101 @@ function Roads() {
               {outbound}+{inbound}
             </button>
           )}
-          {road === 6 && <small>2+2 · Acceso por rampa</small>}
+          {isMotorway(road) && <small>2+2 · Acceso por enlace</small>}
           <button onClick={() => tool(0)}>
             <X />
           </button>
         </header>
         <div className="categories">
           <button
+            className={category === 0 ? "chosen" : ""}
+            onClick={() => set({ road: 20, path: [] })}
+          >
+            Carreteras
+          </button>
+          <button
+            className={category === 1 ? "chosen" : ""}
+            onClick={() => set({ road: 8, path: [] })}
+          >
+            Estructuras
+          </button>
+          <button
             disabled={!free && state.region.tier < 1}
             onClick={() => tool(7)}
           >
-            Enlaces de autovía
+            Predefinidas
           </button>
-          {["Red", "Urbana", "Obras", "Rurales"].map((l, k) => (
-            <button
-              key={k}
-              className={category === k ? "chosen" : ""}
-              onClick={() => {
-                group(k);
-                set({ road: [5, 0, 11, 19][k], path: [] });
-              }}
-            >
-              {l}
-            </button>
-          ))}
         </div>
         <div
           className="cards"
           onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
         >
-          {names.map(
-            (l, i) =>
-              (category === 0
-                ? [5, 22, 23, 3, 6, 14, 15, 17, 18]
-                : category === 1
-                  ? [0, 1, 2, 4, 7, 8, 9, 10, 16]
-                  : category === 2
-                    ? [11, 12, 13, 14, 15]
-                    : [19, 20, 21, 5, 7]
-              ).includes(i) && (
-                <button
-                  key={l}
-                  className={road === i ? "active" : ""}
-                  disabled={
-                    !free &&
-                    (([6, 15].includes(i) && state.region.tier < 1) ||
-                      ([12, 13].includes(i) && state.region.tier < 2))
-                  }
-                  onClick={() =>
-                    set({
-                      road: i,
-                      path:
-                        i === 14 || road === 14
-                          ? []
-                          : cheap && path.length > 1
-                            ? plan(w, path[0], path.at(-1)!, i, true)
-                            : path,
-                    })
-                  }
-                >
-                  {i === 14 ? (
-                    <CirclePreview diameter={size} lanes={count} />
-                  ) : (
-                    <svg width="66" height="27" viewBox="0 0 66 27">
+          {(category === 0 ? roadCatalog : structureCatalog).map((i) => {
+            const l = names[i];
+            return (
+              <button
+                key={l}
+                className={road === i ? "active" : ""}
+                disabled={
+                  !free &&
+                  (([6, 15, 24].includes(i) && state.region.tier < 1) ||
+                    ([12, 13].includes(i) && state.region.tier < 2))
+                }
+                onClick={() =>
+                  set({
+                    road: i,
+                    path:
+                      i === 14 || road === 14
+                        ? []
+                        : cheap && path.length > 1
+                          ? plan(w, path[0], path.at(-1)!, i, true)
+                          : path,
+                  })
+                }
+              >
+                {i === 14 ? (
+                  <CirclePreview diameter={size} lanes={count} />
+                ) : (
+                  <svg width="66" height="27" viewBox="0 0 66 27">
+                    <path
+                      d="M0 22Q29 22 33 14T66 6"
+                      stroke={
+                        ruralSurface(i) ??
+                        (i === 9 ? "#0c9d6c" : i === 8 ? "#dca574" : "#44586b")
+                      }
+                      strokeWidth={8 + 3 * cfg.lanes[i]}
+                      fill="none"
+                    />
+                    {i !== 20 && (
                       <path
                         d="M0 22Q29 22 33 14T66 6"
-                        stroke={
-                          ruralSurface(i) ??
-                          (i === 9
-                            ? "#0c9d6c"
-                            : i === 8
-                              ? "#dca574"
-                              : "#44586b")
-                        }
-                        strokeWidth={8 + 3 * cfg.lanes[i]}
+                        stroke="#fff"
+                        strokeWidth="1.5"
+                        strokeDasharray="5 4"
                         fill="none"
                       />
-                      {i !== 20 && (
-                        <path
-                          d="M0 22Q29 22 33 14T66 6"
-                          stroke="#fff"
-                          strokeWidth="1.5"
-                          strokeDasharray="5 4"
-                          fill="none"
-                        />
-                      )}
-                    </svg>
-                  )}
-                  {l}
-                  <small>
-                    {cfg.price[i]} / {i === 14 ? "nodo" : "hex"}
-                  </small>
-                </button>
-              ),
-          )}
+                    )}
+                  </svg>
+                )}
+                {l}
+                <small>
+                  {cfg.price[i]} / {i === 14 ? "nodo" : "hex"}
+                </small>
+              </button>
+            );
+          })}
         </div>
         {![8, 9, 14].includes(road) && (
           <small>
             {cfg.speed[road]} km/h · Seguridad{" "}
             {roadSafetyGrade(road).toLowerCase()} con poco tráfico · Capacidad{" "}
-            {roadProfile(road).daily} veh/día por carril.
+            {roadProfile(road).daily} veh/día por carril ·{" "}
+            {road === 20
+              ? "Construcción inmediata en tierra firme"
+              : "Obra según longitud y terreno"}
             {[17, 18, 23].includes(road) && " · Conecta accesos locales"}
+            <br />
+            {roadProfile(road).description}
           </small>
         )}
         {!free && state.region.tier < 2 && (
@@ -1202,8 +1205,9 @@ function Roads() {
             {path.length > 1 ? (
               <>
                 <small>
-                  {((path.length - 1) * cfg.km).toFixed(1)} km ·{" "}
-                  {Math.round(b.time)} s · {b.special} obras
+                  {((path.length - 1) * cfg.km).toFixed(1)} km · Viaje{" "}
+                  {Math.round(b.time)} s · Obra {works?.duration || "inmediata"}
+                  {works?.duration ? " s" : ""}
                   <br />
                   {upkeep(b.next) - upkeep(board.net)} / semana ·{" "}
                   {road === 1 || road === 15 ? "1 sentido" : "2 sentidos"}
@@ -1253,7 +1257,7 @@ function Roads() {
           cost={b.total}
           length={(path.length - 1) * cfg.km}
           speed={cfg.speed[road]}
-          works={constructionPlan(board.net, b.next)}
+          works={works}
           canBuild={canBuild(b.total)}
           cancel={() => set({ path: [] })}
           confirm={confirmRoad}
@@ -1336,7 +1340,7 @@ function Inspector() {
           w={board.w}
           connect={() => {
             tool(1);
-            set({ road: 7, path: [facility.i] });
+            set({ road: 19, path: [facility.i] });
           }}
           focus={focus}
         />
@@ -1570,14 +1574,14 @@ function Inspector() {
               {j ? "Límite (km/h)" : "Carriles de salida"} · {e[k]}
               <input
                 type="range"
-                disabled={!j && (e.type === 6 || e.rev)}
+                disabled={!j && (isMotorway(e.type) || e.rev)}
                 min={j ? 5 : e.type === 5 ? 1 : 0}
                 max={
                   j
                     ? 130
                     : e.type === 20
                       ? 1
-                      : [5, 6, 17, 18, 19, 21, 22, 23].includes(e.type)
+                      : [5, 6, 17, 18, 19, 21, 22, 23, 24].includes(e.type)
                         ? 2
                         : 4
                 }
@@ -2021,7 +2025,17 @@ function Game() {
                 "Editar tramos",
               ][k]
             }
-            className={(k === 8 ? t === 6 : k < 6 && t === k) ? "active" : ""}
+            className={
+              (
+                k === 8
+                  ? t === 6
+                  : k === 1
+                    ? t === 1 || t === 7
+                    : k < 6 && t === k
+              )
+                ? "active"
+                : ""
+            }
             onClick={() =>
               k === 8
                 ? tool(t === 6 ? 0 : 6)
@@ -2068,6 +2082,10 @@ function Game() {
           center={get().center}
           params={get().params}
           setParams={(params) => set({ params, pending: null })}
+          selectRoads={(road) => {
+            tool(1);
+            set({ road, path: [] });
+          }}
           commit={(n, c) => {
             preview(n, c, get().center, "Enlace de autovía");
           }}

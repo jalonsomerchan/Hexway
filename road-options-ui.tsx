@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { useState } from "react";
 import { segment } from "./mobility";
 import { type Edge, type Net } from "./roads";
@@ -73,7 +74,7 @@ export function RoadOptions({ w, net, i, e, preview }: Props) {
               Tramo completo
             </button>
           </div>
-          {e.type === 6 && (
+          {isMotorway(e.type) && (
             <>
               <b>Carriles auxiliares</b>
               <p>
@@ -147,7 +148,7 @@ export function RoadOptions({ w, net, i, e, preview }: Props) {
           )}
         </>
       )}
-      {arms.length === 3 && !arms.some((a) => a.ring || a.type === 6) && (
+      {arms.length === 3 && !arms.some((a) => a.ring || isMotorway(a.type)) && (
         <>
           <b>Cruce en T</b>
           <p>
@@ -161,21 +162,22 @@ export function RoadOptions({ w, net, i, e, preview }: Props) {
           </div>
         </>
       )}
-      {arms.length >= 3 && !arms.some((a) => [6, 8, 9].includes(a.type)) && (
-        <>
-          <b>Glorieta turbo</b>
-          <p>
-            Dos carriles de circulación separados: cada vehículo elige el suyo
-            al entrar según la salida.
-          </p>
-          <button
-            className={arms[0].turbo ? "active" : ""}
-            onClick={() => apply(turboRing(net, i))}
-          >
-            Instalar turbo
-          </button>
-        </>
-      )}
+      {arms.length >= 3 &&
+        !arms.some((a) => [6, 8, 9, 24].includes(a.type)) && (
+          <>
+            <b>Glorieta turbo</b>
+            <p>
+              Dos carriles de circulación separados: cada vehículo elige el suyo
+              al entrar según la salida.
+            </p>
+            <button
+              className={arms[0].turbo ? "active" : ""}
+              onClick={() => apply(turboRing(net, i))}
+            >
+              Instalar turbo
+            </button>
+          </>
+        )}
       {error && (
         <small className="warning" role="alert">
           {error}

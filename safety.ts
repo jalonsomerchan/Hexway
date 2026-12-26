@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { variableCap } from "./equipment.ts";
 import {
   conventionalClass,
@@ -246,9 +247,20 @@ export function audit(
       c.radarCost,
       Math.min(speed, posted(e, 0, weather, load) * 0.97),
     );
-  if (urban && e.speed > 30 && !e.school && e.type !== 6 && e.type !== 15)
+  if (
+    urban &&
+    e.speed > 30 &&
+    !e.school &&
+    !isMotorway(e.type) &&
+    e.type !== 15
+  )
     propose("Limitar a 30", { speed: 30 }, 0, Math.min(speed, 30));
-  if (urban && !e.bump && !e.raised && ![6, 8, 9, 12, 13, 15].includes(e.type))
+  if (
+    urban &&
+    !e.bump &&
+    !e.raised &&
+    ![6, 8, 9, 12, 13, 15, 24].includes(e.type)
+  )
     propose("Instalar badén", { bump: true }, c.bumpCost, Math.min(speed, 20));
   return {
     visibility,
@@ -299,7 +311,7 @@ export function arms(net: Net, i: number) {
       (a): a is { from: number; edge: Edge } =>
         !!a.edge &&
         !!a.edge.lanes &&
-        ![6, 8, 9].includes(a.edge.type) &&
+        ![6, 8, 9, 24].includes(a.edge.type) &&
         !a.edge.ring,
     );
 }

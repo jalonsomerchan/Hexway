@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { roadComponents } from "./spatial.ts";
 import {
   activeClosures,
@@ -247,7 +248,10 @@ export class Sim {
     this.net = net;
     if (works.affected.size) {
       // Replacing/demolishing/undoing a project must never leave ghost closures.
-      const replacing = new Set(works.links.map((e) => pair(e.i, e.j)));
+      const replacing = new Set([
+        ...works.instant,
+        ...works.links.map((e) => pair(e.i, e.j)),
+      ]);
       s.ops.incidents = s.ops.incidents.filter(
         (e) =>
           e.project === undefined ||
@@ -790,7 +794,7 @@ export class Sim {
         const obstruction = s.ops.incidents.length
           ? this.blocked[pair(i, j)] || 0
           : 0;
-        const leaving = e.type === 6 && f?.type === 15;
+        const leaving = isMotorway(e.type) && f?.type === 15;
         let top =
             Math.min(
               preferred(a, e, s.ops.weather, load[i + "-" + j] || 0),
@@ -853,7 +857,10 @@ export class Sim {
           const rank = priorityRank(rule);
           cap = Math.min(
             Math.min(angle ? physical(f, v, angle) : Infinity, preferred(a, f)),
-            this.net[j].length > 2 && e.type !== 15 && !leaving && e.type !== 6
+            this.net[j].length > 2 &&
+              e.type !== 15 &&
+              !leaving &&
+              !isMotorway(e.type)
               ? 45
               : 150,
           );
@@ -899,7 +906,7 @@ export class Sim {
             if (m === 1 && reserved.has(pair(j, h)) && a.l !== 1 && !a.passing)
               continue;
             if (
-              f.type === 6 &&
+              isMotorway(f.type) &&
               m === 0 &&
               this.net[h].some((b) => b.type === 15 && b.to === p[k + 3]) &&
               gap >= gapSize

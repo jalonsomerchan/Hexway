@@ -50,7 +50,7 @@ export const roadProfiles: Record<number, RoadProfile> = {
     "Acceso residencial y peatones; poco tráfico.",
   ),
   1: profile(65, 1.9, 0.94, 1.6, 1, 1, 1, 1, "Circulación en un solo sentido."),
-  2: profile(75, 2, 0.95, 1.5, 1, 1, 1, 1, "Accesos urbanos y giros."),
+  2: profile(50, 1.65, 0.95, 1.5, 1, 1, 1, 1, "Accesos urbanos y giros."),
   3: profile(
     100,
     2.4,
@@ -161,7 +161,7 @@ export const roadProfiles: Record<number, RoadProfile> = {
     "#b09368",
   ),
   21: profile(
-    55,
+    45,
     1.7,
     0.92,
     1.8,
@@ -182,6 +182,18 @@ export const roadProfiles: Record<number, RoadProfile> = {
     0.9,
     1,
     "Carretera nacional, arcén y firme para tráfico interurbano sostenido.",
+  ),
+  24: profile(
+    220,
+    4.5,
+    0.42,
+    0.45,
+    0.7,
+    0.55,
+    0.8,
+    1,
+    "Autopista 2+2, acceso solo por enlaces; mayor capacidad, mejor firme y menor desgaste.",
+    "#34445c",
   ),
   23: profile(
     155,

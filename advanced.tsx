@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { useMemo, useState } from "react";
 import { workDetour } from "./construction";
 import {
@@ -291,7 +292,7 @@ export function Advanced({
             ))}
           </div>
         )}
-        {[3, 5, 6, 17, 18, 19, 21, 22, 23].includes(e.type) && (
+        {[3, 5, 6, 17, 18, 19, 21, 22, 23, 24].includes(e.type) && (
           <div className="row">
             <button
               className={color(!e.passing)}
@@ -438,7 +439,7 @@ export function Advanced({
           </>
         )}
       </details>
-      {e.type !== 6 && (
+      {!isMotorway(e.type) && (
         <details>
           <summary>
             <CircleDashed />

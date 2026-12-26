@@ -30,6 +30,31 @@ try {
     await page.locator('[data-map-size="128"]').click();
     await page.getByText("Comenzar partida", { exact: true }).click();
     await page.getByTitle("Carreteras", { exact: true }).click();
+    const catalog = await page
+      .locator(".roads .cards button")
+      .allTextContents();
+    assert.deepEqual(
+      catalog.map((s) => s.trim().replace(/\d.*$/, "").trim()),
+      [
+        "Tierra",
+        "Cemento",
+        "Urbana",
+        "Secundaria",
+        "Nacional",
+        "Vía rápida",
+        "Autovía",
+        "Autopista",
+      ],
+    );
+    await page
+      .getByRole("button", { name: "Estructuras", exact: true })
+      .click();
+    assert.ok(await page.getByRole("button", { name: /^Puente/ }).count());
+    await page
+      .getByRole("button", { name: "Predefinidas", exact: true })
+      .click();
+    assert.ok(await page.getByRole("button", { name: /^Diamante/ }).count());
+    await page.getByRole("button", { name: "Carreteras", exact: true }).click();
     assert.equal(
       await page.getByRole("button", { name: /^Nacional/ }).count(),
       1,
@@ -38,7 +63,6 @@ try {
       await page.getByRole("button", { name: /^Vía rápida/ }).count(),
       1,
     );
-    await page.getByRole("button", { name: "Rurales", exact: true }).click();
     for (const n of ["Secundaria", "Tierra", "Cemento"])
       assert.equal(
         await page.getByRole("button", { name: new RegExp("^" + n) }).count(),

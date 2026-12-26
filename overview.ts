@@ -73,7 +73,7 @@ export function overviewMap(terrain: HTMLCanvasElement, w: World, net: Net) {
     },
     { color: "#b09368", width: 0.3, types: [20] },
     { color: "#a0a9aa", width: 0.35, types: [21] },
-    { color: "#364c62", width: 0.58, types: [6] },
+    { color: "#364c62", width: 0.58, types: [6, 24] },
   ];
   for (const band of bands) {
     ctx.beginPath();

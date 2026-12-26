@@ -25,14 +25,13 @@ try {
   await page.getByTitle("Carreteras", { exact: true }).click();
   assert.equal(
     await page.getByRole("button", { name: /^Variante/ }).count(),
-    1,
+    0,
   );
   assert.equal(
     await page.getByRole("button", { name: /^Circunvalación/ }).count(),
-    1,
+    0,
   );
-  await page.getByRole("button", { name: "Urbana", exact: true }).click();
-  await page.getByRole("button", { name: /^Travesía/ }).click();
+  await page.getByRole("button", { name: /^Urbana/ }).click();
   const candidates = await page.evaluate(() => {
     const a = [];
     for (let y = 155; y < innerHeight * 0.52; y += 30)
@@ -62,20 +61,18 @@ try {
     if (await bubble.count()) break;
   }
   await bubble.waitFor();
-  assert.match(await bubble.innerText(), /Travesía/);
+  assert.match(await bubble.innerText(), /Urbana/);
   await bubble.getByRole("button", { name: "Construir", exact: true }).click();
   await bubble.waitFor({ state: "detached" });
   if (
     !(await page
-      .getByRole("button", { name: "Enlaces de autovía", exact: true })
+      .getByRole("button", { name: "Predefinidas", exact: true })
       .count())
   )
     await page.getByTitle("Carreteras", { exact: true }).click();
-  await page
-    .getByRole("button", { name: "Enlaces de autovía", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Predefinidas", exact: true }).click();
   assert.equal(
-    await page.getByRole("button", { name: /Diamante con avenida/ }).count(),
+    await page.getByRole("button", { name: /Diamante con vía rápida/ }).count(),
     1,
   );
   assert.equal(
@@ -97,7 +94,7 @@ try {
   assert.ok(
     Object.values(saved.net)
       .flat()
-      .some((e) => e.type === 16),
+      .some((e) => e.type === 2),
   );
   assert.deepEqual(errors, []);
   console.log(

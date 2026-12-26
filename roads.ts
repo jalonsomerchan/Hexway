@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { equipmentDefaults, variableCap, guidanceFactor } from "./equipment.ts";
 import {
   roadProfile,
@@ -15,11 +16,14 @@ export const defaults = (type: number) => ({
   type,
   lanes: c.lanes[type],
   speed: c.speed[type],
-  mask: [8, 9, 10, 6, 15, 23].includes(type)
+  mask: [8, 9, 10, 6, 15, 23, 24].includes(type)
     ? (
-        { 8: 32, 9: 16, 10: 8, 6: 15, 15: 15, 23: 15 } as Record<number, number>
+        { 8: 32, 9: 16, 10: 8, 6: 15, 15: 15, 23: 15, 24: 15 } as Record<
+          number,
+          number
+        >
       )[type]
-    : [0, 16].includes(type)
+    : [0, 2, 16].includes(type)
       ? 63
       : 31,
   ban: 0,
@@ -29,10 +33,10 @@ export const defaults = (type: number) => ({
   school: false,
   green: 5,
   red: 5,
-  access: ![6, 17, 18, 23].includes(type),
+  access: ![6, 17, 18, 23, 24].includes(type),
   parking: type === 0,
-  sidewalk: [0, 16].includes(type),
-  median: [4, 6, 18, 23].includes(type),
+  sidewalk: [0, 2, 16].includes(type),
+  median: [4, 6, 18, 23, 24].includes(type),
   bump: false,
   radar: false,
   barrier: false,
@@ -41,7 +45,7 @@ export const defaults = (type: number) => ({
   turn: false,
   exclusive: -1,
   auto: true,
-  toll: 0,
+  toll: 0, // optional, including on an autopista; never charge automatically per hex
 });
 export type Rules = ReturnType<typeof defaults>;
 export type Edge = Rules & { to: number; paid: number; ground: number };
@@ -50,7 +54,7 @@ export function kind(type: number, t: number) {
   return (t === 4 || t === 5) && type !== 12 && type !== 13 ? 11 : type;
 }
 export function cost(type: number, t: number) {
-  let k = type === 6 || type === 15 ? type : kind(type, t);
+  let k = isMotorway(type) || type === 15 ? type : kind(type, t);
   return Math.round(c.price[k] * (k === 12 || k === 13 ? 1 : c.factor[t]));
 }
 export function plan(
@@ -128,7 +132,7 @@ export function build(w: World, net: Net, path: number[], type: number) {
       i = u + (a > 1 ? level : 0),
       j = v + (a < path.length - 1 ? level : 0),
       t = w.t[v],
-      k = type === 6 || type === 15 ? type : kind(type, t);
+      k = isMotorway(type) || type === 15 ? type : kind(type, t);
     if ([11, 12, 13].includes(k)) special++;
     time += (3600 * c.km) / (c.speed[k] * surfaceSlope({ type: k, ground: t }));
     put(i, j, k, cost(type, t), false);

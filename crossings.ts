@@ -21,7 +21,7 @@ export function chooseCrossing(
     if (dist(i, origin) > 5) continue;
     for (const e of net[i]) {
       const j = e.to;
-      if (j < i || [6, 8, 9, 11, 12, 13].includes(e.type)) continue;
+      if (j < i || [6, 8, 9, 11, 12, 13, 24].includes(e.type)) continue;
       const back = net[j]?.find((f) => f.to === i);
       if (!back) continue;
       const separated = e.overpass || back.overpass;

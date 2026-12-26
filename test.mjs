@@ -114,11 +114,11 @@ test("un giro bloqueado impide la ruta", () => {
 });
 import { chooseCrossing, duration } from "./crossings.ts";
 test("peatones en aceras y vías peatonales, nunca longitudinalmente en la calzada", () => {
-  for (let type of [0, 2, 5, 6, 8]) {
+  for (let type of [0, 2, 5, 6, 8, 24]) {
     const n = build(w, {}, [start, start + 1], type).next;
     assert.equal(
       route(n, start, start + 1, 5).length,
-      type === 0 || type === 8 ? 2 : 0,
+      [0, 2, 8].includes(type) ? 2 : 0,
     );
   }
   const s = new Sim(w, net, true);

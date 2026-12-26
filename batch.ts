@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { cfg, names } from "./config.ts";
 import { pair, problem, segment } from "./mobility.ts";
 import { defaults, type Net, type Edge } from "./roads.ts";
@@ -158,14 +159,14 @@ export function editBatch(
       let cost = 0;
       if (field === 0) n.speed = value;
       if (field === 1) {
-        if (![3, 5, 6, 17, 18, 19, 21, 22, 23].includes(e.type) || e.rev)
+        if (![3, 5, 6, 17, 18, 19, 21, 22, 23, 24].includes(e.type) || e.rev)
           error =
             "Selecciona avenidas, convencionales o autovías sin reversible.";
         n.passing = !!value;
         cost = e.passing !== n.passing ? cfg.mark : 0;
       }
       if (field === 2) {
-        if (e.type === 6 || e.rev || !e.lanes || e.type === 15)
+        if (isMotorway(e.type) || e.rev || !e.lanes || e.type === 15)
           error = "Perfil fijo o sentido cerrado. Revisa la selección.";
         n.lanes = value;
         cost = Math.max(0, value - e.lanes) * cfg.extra;

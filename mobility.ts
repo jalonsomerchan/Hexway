@@ -1,3 +1,4 @@
+import { isMotorway } from "./config.ts";
 import { cfg as c } from "./config.ts";
 import type { Edge, Net } from "./roads.ts";
 export const advanced = () => ({
@@ -19,7 +20,7 @@ export const advanced = () => ({
   exits: [] as number[],
 });
 export function normalize(e: Edge) {
-  if (e.type === 6)
+  if (isMotorway(e.type))
     Object.assign(e, {
       lanes: 2,
       median: true,
@@ -51,10 +52,10 @@ export function normalize(e: Edge) {
 }
 export function problem(net: Net) {
   for (let es of Object.values(net)) {
-    const highways = es.filter((a) => a.type === 6);
+    const highways = es.filter((a) => isMotorway(a.type));
     if (
       highways.length &&
-      (highways.length > 2 || es.some((a) => ![6, 15].includes(a.type)))
+      (highways.length > 2 || es.some((a) => ![6, 15, 24].includes(a.type)))
     )
       return "Enlaza la autovía mediante rampas o cruza a otro nivel.";
     if (
@@ -225,7 +226,11 @@ export function ring(
   if (turbo) count = 2;
   const edges = net[i] ?? [],
     old = edges[0];
-  if (!old || edges.length < 2 || edges.some((e) => [6, 8, 9].includes(e.type)))
+  if (
+    !old ||
+    edges.length < 2 ||
+    edges.some((e) => [6, 8, 9, 24].includes(e.type))
+  )
     return {
       next: net,
       total: 0,

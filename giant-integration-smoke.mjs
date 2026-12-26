@@ -70,7 +70,6 @@ try {
       .getByRole("button", { name: "Cerrar estadísticas de ciudad" })
       .click();
     await page.getByTitle("Carreteras", { exact: true }).click();
-    await page.getByRole("button", { name: "Rurales", exact: true }).click();
     await page.getByRole("button", { name: /^Tierra/ }).click();
     const points = await page.evaluate(() => {
       const b = window.__giantBoard,
