@@ -135,3 +135,18 @@ test("demoler y reconstruir reinicia desgaste; mejoría adapta límites del tipo
   assert.equal(result.next[a][0].speed, 60);
   assert.equal(result.next[a][0].parking, false);
 });
+
+import { settle } from "./economy.ts";
+test("los desbloqueos cuentan objetivos, no el número de la semana", () => {
+  const w = generate(0, 128),
+    s = initial();
+  s.week = 3;
+  s.weekly = s.target;
+  settle(s, w, false, 0);
+  assert.equal(s.region.tier, 1);
+  settle(s, w, false, 0);
+  assert.equal(s.region.tier, 1);
+  s.week++;
+  settle(s, w, false, 0);
+  assert.equal(s.region.tier, 2);
+});

@@ -27,6 +27,7 @@ export function settle(s: Ledger, w: World, free: boolean, maint: number) {
     s.cash += c.grant;
     s.earned += c.grant;
     s.wins = s.week;
+    s.region.tier = Math.min(2, s.region.tier + 1);
   }
   if (s.time < s.week * c.week) return;
   if (!free) {

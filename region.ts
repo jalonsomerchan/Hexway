@@ -176,10 +176,6 @@ export function regionalTick(sim: Sim, dt: number) {
   const s = sim.state,
     r = s.region,
     t = s.time;
-  r.tier = Math.max(
-    r.tier,
-    s.wins >= 2 || r.scenarioWon ? 2 : s.wins >= 1 ? 1 : 0,
-  );
   if (t >= r.nextFacility) {
     addFacility(sim.w, sim.net, r, t);
     r.nextFacility = t + 95;
@@ -240,6 +236,7 @@ export function regionalTick(sim: Sim, dt: number) {
           : sim.w.cities.filter((a) => s.served.includes(a.i)).length >= 3;
     if (won) {
       r.scenarioWon = true;
+      r.tier = Math.min(2, r.tier + 1);
       if (!sim.free) {
         s.cash += 2000;
         s.earned += 2000;
