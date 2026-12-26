@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs",
+    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs bigmap.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "tsc --noEmit --noUnusedLocals",
@@ -21,7 +21,10 @@
     "development-smoke": "node development-smoke.mjs",
     "road-options-smoke": "node road-options-smoke.mjs",
     "city-modal-smoke": "node city-modal-smoke.mjs",
-    "road-classes-smoke": "node road-classes-smoke.mjs"
+    "road-classes-smoke": "node road-classes-smoke.mjs",
+    "bigmap-bench": "node bigmap-bench.mjs",
+    "bigmap-smoke": "node bigmap-smoke.mjs",
+    "giant-integration-smoke": "node giant-integration-smoke.mjs"
   },
   "keywords": [],
   "author": "",

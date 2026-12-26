@@ -25,6 +25,7 @@ try {
     page.setDefaultTimeout(20000);
     await page.goto(process.env.URL || "http://localhost:5173/");
     await page.getByText("Nuevo desafío", { exact: true }).click();
+    await page.locator('[data-map-size="128"]').click();
     await page.getByText("Comenzar partida", { exact: true }).click();
     await page.getByTitle("Carreteras", { exact: true }).click();
     const points = await page.evaluate(async () => {

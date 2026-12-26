@@ -1,3 +1,4 @@
+import { roadComponents } from "./spatial.ts";
 import {
   activeClosures,
   constructionPlan,
@@ -110,8 +111,10 @@ export type Car = {
 export class Sim {
   urban = new Set<number>();
   panels: [number, Edge][] = [];
+  components = new Map<number, number>();
   revLinks: [number, Edge][] = [];
   equipment() {
+    this.components = roadComponents(this.net);
     this.panels = [];
     this.revLinks = [];
     for (const k in this.net)
@@ -181,6 +184,10 @@ export class Sim {
     });
   }
   path(a: number, b: number, v: number, from = -1) {
+    if (a === b) return [a];
+    const component = this.components.get(a);
+    if (component === undefined || component !== this.components.get(b))
+      return [];
     let key = [a, b, v, from].join();
     if (!this.cache.has(key)) {
       if (this.cache.size >= c.cache) this.cache.clear();

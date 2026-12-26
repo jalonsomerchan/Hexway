@@ -21,6 +21,7 @@ try {
     const title = (text) => page.getByTitle(text, { exact: true });
     await page.goto("http://localhost:5173/");
     await exact("Modo libre").click();
+    await page.locator('[data-map-size="128"]').click();
     await exact("Comenzar partida").click();
     await page.waitForTimeout(500);
     await title("Carreteras").click();

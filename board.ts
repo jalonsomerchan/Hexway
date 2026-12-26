@@ -1,3 +1,5 @@
+import { SpatialIndex, roadWindow } from "./spatial.ts";
+import { overviewMap, overviewTerrain } from "./overview.ts";
 import { observations, posted } from "./safety";
 import type { Facility } from "./region.ts";
 import { cfg } from "./config.ts";
@@ -15,7 +17,7 @@ import {
   Text,
 } from "pixi.js";
 import { sector, roadArt, vehicle } from "./art.ts";
-import { type World, xy, pick } from "./world.ts";
+import { type World, xy, pick, X, Y } from "./world.ts";
 import { type Net } from "./roads.ts";
 export const colors = ["#ff704b", "#2687d8", "#ffb623", "#9561c8", "#159e7a"];
 export class Board {
@@ -59,9 +61,25 @@ export class Board {
   }
   refreshCities(cities: World["cities"]) {
     if (cities.some((a, k) => a.pop !== this.w.cities[k]?.pop)) {
+      // City growth changes buildings only near the affected cities; do not
+      // throw away every unrelated terrain/road sector each simulation week.
+      const affected = new Set<string>();
+      for (const [k, a] of cities.entries())
+        if (a.pop !== this.w.cities[k]?.pop) {
+          for (
+            let x = Math.floor((X(a.i) - 12) / 16) * 16;
+            x <= X(a.i) + 12;
+            x += 16
+          )
+            for (
+              let y = Math.floor((Y(a.i) - 12) / 16) * 16;
+              y <= Y(a.i) + 12;
+              y += 16
+            )
+              affected.add(`${x},${y}`);
+        }
       this.w.cities = cities;
-      this.sectors.forEach((s) => this.clear(s));
-      this.sectors.clear();
+      this.invalidateSectors(affected);
       this.dirty = true;
     }
   }
@@ -81,6 +99,36 @@ export class Board {
   speedLabels = new Container();
   speedPool: Text[] = [];
   sectors = new Map<string, Sprite>();
+  roadIndex = new SpatialIndex<number>();
+  carIndex = new SpatialIndex<number[]>();
+  overviewBase?: HTMLCanvasElement;
+  detailCamera = "";
+  detailMovedAt = 0;
+  overviewSprite?: Sprite;
+  get minZoom() {
+    if (this.w.n <= 256) return 4;
+    return Math.max(
+      0.5,
+      Math.min(
+        4,
+        (innerWidth / this.w.n) * 0.94,
+        (innerHeight / (this.w.n * Math.sqrt(0.75))) * 0.94,
+      ),
+    );
+  }
+  invalidateSectors(affected: Set<string>) {
+    for (const [k, s] of this.sectors)
+      if (affected.has(k.split(",").slice(0, 2).join())) {
+        this.clear(s);
+        this.sectors.delete(k);
+      }
+  }
+  dropOverview() {
+    if (this.overviewSprite) {
+      this.clear(this.overviewSprite);
+      this.overviewSprite = undefined;
+    }
+  }
   fleet: Sprite[] = [];
   textures = new Map<number, Texture>();
   w!: World;
@@ -140,9 +188,12 @@ export class Board {
   reset(w: World, net: Net, home = false) {
     this.sectors.forEach((s) => this.clear(s));
     this.sectors.clear();
+    this.dropOverview();
+    this.overviewBase = undefined;
     this.w = w;
     this.home = home;
     this.cars = [];
+    this.carIndex.rebuild([], (a) => a[1]);
     this.facilities = [];
     this.tripRoute = [];
     this.hitCars.clear();
@@ -181,15 +232,15 @@ export class Board {
       })[0].i,
     );
     this.z = Math.max(
-      7,
+      w.n > 256 ? this.minZoom : 7,
       Math.min(
         26,
         (innerWidth - 75) / (Math.abs(u - this.x) + 5),
-        (innerHeight - 435) / (Math.abs(v - this.y) + 5),
+        (innerHeight - (w.n > 256 ? 540 : 435)) / (Math.abs(v - this.y) + 5),
       ),
     );
     this.x = (u + this.x) / 2;
-    this.y = (v + this.y) / 2 + 107 / this.z;
+    this.y = (v + this.y) / 2 + (w.n > 256 ? 145 : 107) / this.z;
     this.change(net);
   }
   change(net: Net) {
@@ -207,13 +258,10 @@ export class Board {
             ].join(),
           );
     }
-    this.sectors.forEach((s, k) => {
-      if (affected.has(k.split(",").slice(0, 2).join())) {
-        this.clear(s);
-        this.sectors.delete(k);
-      }
-    });
+    this.invalidateSectors(affected);
     this.net = net;
+    this.roadIndex.rebuild(Object.keys(net).map(Number), (i) => i);
+    this.dropOverview();
     this.dirty = true;
   }
   get left() {
@@ -227,7 +275,7 @@ export class Board {
   }
   zoom(f: number, x = innerWidth / 2, y = innerHeight / 2) {
     let z = this.z;
-    this.z = Math.min(105, Math.max(4, z * f));
+    this.z = Math.min(105, Math.max(this.minZoom, z * f));
     this.pan(
       ((x - innerWidth / 2) * (1 - z / this.z) * -this.z) / z,
       ((y - innerHeight / 2) * (1 - z / this.z) * -this.z) / z,
@@ -238,96 +286,175 @@ export class Board {
     this.y = Math.max(0, Math.min(this.w.n * 0.866, this.y - dy / this.z));
     this.dirty = true;
   }
-  draw() {
+  draw(eager = false) {
     if (this.home) {
       this.z = Math.max(innerWidth / 60, innerHeight / 40);
       this.x = innerWidth < 700 ? 72 : 62;
       this.y = 55;
     }
-    let z = this.z,
+    const z = this.z,
       x = this.left,
       y = this.top,
       r = x + innerWidth / z,
-      b = y + innerHeight / z,
-      q = z < 10 ? 0 : z < 35 ? 1 : this.quality;
-    let used = new Set<string>(),
-      keys = Object.keys(this.net).map(Number);
-    for (
-      let i = Math.max(0, Math.floor(x / 16) * 16);
-      i <= r && i < this.w.n;
-      i += 16
-    )
+      b = y + innerHeight / z;
+    const large = this.w.n > 256 && !this.home;
+    // Normal detail is unchanged at the same camera scale. The full-world
+    // overview is a permanent low-cost underlay while new sectors are loaded.
+    if (large) {
+      if (!this.overviewSprite) {
+        this.overviewBase ??= overviewTerrain(this.w);
+        this.overviewSprite = new Sprite(
+          Texture.from(overviewMap(this.overviewBase, this.w, this.net)),
+        );
+        this.land.addChildAt(this.overviewSprite, 0);
+      }
+      this.overviewSprite.position.set(-x * z, -y * z);
+      this.overviewSprite.width = this.w.n * z;
+      this.overviewSprite.height = this.w.n * Math.sqrt(0.75) * z;
+    }
+    const detail = !large || z >= 10 || eager;
+    const camera = [this.x, this.y, z, innerWidth, innerHeight].join();
+    if (camera !== this.detailCamera) {
+      this.detailCamera = camera;
+      this.detailMovedAt = performance.now();
+    }
+    const deferDetail =
+      large && !eager && performance.now() - this.detailMovedAt < 120;
+    // Match old asset quality at equal zoom; overview alone handles the new
+    // lower scales. Full-detail benchmark can request eager sector completion.
+    const q = z < 10 ? 0 : z < 35 ? 1 : this.quality;
+    const used = new Set<string>();
+    const missing: { i: number; j: number; k: string }[] = [];
+    const place = (i: number, j: number, k: string) => {
+      const s = this.sectors.get(k);
+      if (!s) return;
+      used.add(k);
+      this.sectors.delete(k);
+      this.sectors.set(k, s); // LRU touch
+      s.visible = true;
+      s.position.set((i - x) * z, (j * Math.sqrt(0.75) - y) * z);
+      s.width = 16 * z + 0.4;
+      s.height = 16 * Math.sqrt(0.75) * z + 0.4;
+      const rk = k + ",road",
+        road = this.sectors.get(rk);
+      if (road) {
+        used.add(rk);
+        this.sectors.delete(rk);
+        this.sectors.set(rk, road);
+        road.visible = true;
+        road.position.copyFrom(s.position);
+        road.width = s.width;
+        road.height = s.height;
+      }
+    };
+    if (detail)
       for (
-        let j = Math.max(0, Math.floor(y / 13.8564) * 16);
-        j * 0.866 <= b && j < this.w.n;
-        j += 16
-      ) {
-        let k = [i, j, q, this.grid].join(),
-          s = this.sectors.get(k);
-        used.add(k);
-        if (!s) {
-          s = new Sprite(
-            Texture.from(sector(this.w, this.net, i, j, this.grid, q)),
-          );
-          this.land.addChild(s);
-          this.sectors.set(k, s);
-          let rk = k + ",road",
-            list = keys.filter((a) => {
-              let [u, v] = xy(a);
-              return (
-                u >= i - 1 &&
-                u < i + 17 &&
-                v >= j * 0.866 - 1 &&
-                v < (j + 16) * 0.866 + 1
-              );
-            });
-          if (list.length) {
-            let road = new Sprite(
-              Texture.from(
-                roadArt(
-                  this.net,
-                  list,
-                  i,
-                  j * Math.sqrt(0.75),
-                  32,
-                  512,
-                  16 * 32 * Math.sqrt(0.75),
-                  q || 0.5,
-                ),
-              ),
-            );
-            this.roads.addChild(road);
-            this.sectors.set(rk, road);
-          }
+        let i = Math.max(0, Math.floor(x / 16) * 16);
+        i <= r && i < this.w.n;
+        i += 16
+      )
+        for (
+          let j = Math.max(0, Math.floor(y / 13.8564) * 16);
+          j * 0.866 <= b && j < this.w.n;
+          j += 16
+        ) {
+          const k = [i, j, q, this.grid].join();
+          if (this.sectors.has(k)) place(i, j, k);
+          else missing.push({ i, j, k });
         }
-        s.position.set((i - x) * z, (j * Math.sqrt(0.75) - y) * z);
-        s.width = 16 * z + 0.4;
-        s.height = 16 * Math.sqrt(0.75) * z + 0.4;
-        let road = this.sectors.get(k + ",road");
-        if (road) {
-          used.add(k + ",road");
-          road.position.copyFrom(s.position);
-          road.width = s.width;
-          road.height = s.height;
+    // During fast panning only rasterise the closest missing sector(s) this
+    // frame. Existing cached detail or the overview fills all other areas.
+    missing.sort(
+      (a, b) =>
+        (a.i + 8 - this.x) ** 2 +
+        ((a.j + 8) * 0.866 - this.y) ** 2 -
+        ((b.i + 8 - this.x) ** 2 + ((b.j + 8) * 0.866 - this.y) ** 2),
+    );
+    const deadline = performance.now() + 7;
+    let completed = 0;
+    for (const { i, j, k } of missing) {
+      if (deferDetail) break;
+      if (
+        large &&
+        !eager &&
+        completed &&
+        (completed >= 1 || performance.now() >= deadline)
+      )
+        break;
+      const s = new Sprite(
+        Texture.from(sector(this.w, this.net, i, j, this.grid, q)),
+      );
+      this.land.addChild(s);
+      this.sectors.set(k, s);
+      const list = roadWindow(
+        this.roadIndex,
+        i,
+        j * 0.866,
+        i + 16,
+        (j + 16) * 0.866,
+        1,
+      );
+      if (list.length) {
+        const road = new Sprite(
+          Texture.from(
+            roadArt(
+              this.net,
+              list,
+              i,
+              j * Math.sqrt(0.75),
+              32,
+              512,
+              16 * 32 * Math.sqrt(0.75),
+              q || 0.5,
+            ),
+          ),
+        );
+        this.roads.addChild(road);
+        this.sectors.set(k + ",road", road);
+      }
+      place(i, j, k);
+      completed++;
+    }
+    // Reuse recently visited textures; bound both atlas pixels and sprite count.
+    // Visible sectors never get evicted, and terrain/road pairs remain atomic.
+    const bytes = (s: Sprite) => s.texture.width * s.texture.height * 4;
+    let cachedBytes = 0;
+    for (const [k, s] of this.sectors) {
+      s.visible = used.has(k);
+      cachedBytes += bytes(s);
+    }
+    const budget = (innerWidth <= 800 ? 48 : 96) * 1024 * 1024;
+    const maxSprites = 400;
+    if (cachedBytes > budget || this.sectors.size > maxSprites)
+      for (const k of [...this.sectors.keys()]) {
+        if (cachedBytes <= budget && this.sectors.size <= maxSprites) break;
+        if (used.has(k)) continue;
+        const base = k.endsWith(",road") ? k.slice(0, -5) : k;
+        for (const key of [base, base + ",road"]) {
+          const s = this.sectors.get(key);
+          if (!s) continue;
+          cachedBytes -= bytes(s);
+          this.clear(s);
+          this.sectors.delete(key);
         }
       }
-    this.sectors.forEach((s, k) => {
-      if (!used.has(k)) {
-        this.clear(s);
-        this.sectors.delete(k);
-      }
-    });
     this.labels.children.forEach((g, k) => {
-      let [u, v] = xy(this.w.cities[k].i);
-      g.position.set((u - x) * z, (v - y) * z - Math.min(69, z * 2.35));
-      g.scale.set(Math.min(1, z / 15 + 0.25));
+      const [u, v] = xy(this.w.cities[k].i),
+        px = (u - x) * z,
+        py = (v - y) * z - Math.min(69, z * 2.35);
+      g.visible =
+        px >= -100 &&
+        px <= innerWidth + 100 &&
+        py >= -60 &&
+        py <= innerHeight + 60;
+      if (g.visible) {
+        g.position.set(px, py);
+        g.scale.set(Math.min(1, z / 15 + 0.25));
+      }
     });
     this.drawCrossings();
-    this.visibleKeys = keys.filter((i) => {
-      const [u, v] = xy(i);
-      return u >= x - 2 && v >= y - 2 && u <= r + 2 && v <= b + 2;
-    });
-    this.dirty = false;
+    this.visibleKeys = roadWindow(this.roadIndex, x, y, r, b, 2);
+    this.dirty = completed < missing.length;
     this.overlay = true;
   }
   highlight() {
@@ -613,74 +740,77 @@ export class Board {
     }
     for (const i of this.zone)
       g.circle(...pos(i), z * 0.49).fill({ color: 0x8155ea, alpha: 0.6 });
-    for (const k of this.visibleKeys) {
-      const i = +k,
-        [x, y] = pos(i);
-      if (x < -z || y < -z || x > innerWidth + z || y > innerHeight + z)
-        continue;
-      for (const e of this.net[i]) {
-        const [u, v] = pos(e.to);
-        if (e.rev && i < e.to) {
-          const d = this.ops.directions[pair(i, e.to)],
-            a = (d?.owner ?? direction(e, i, this.time)) === i ? 1 : -1;
-          const dx = (u - x) * a * 0.14,
-            dy = (v - y) * a * 0.14,
-            m = (x + u) / 2,
-            n = (y + v) / 2;
-          g.circle(m, n, z * 0.16).fill(0x263244);
-          if (d?.until) g.circle(m, n, z * 0.09).fill(0xff673a);
-          else
-            g.moveTo(m - dx, n - dy)
+    if (z >= 6 || this.w.n <= 256)
+      for (const k of this.visibleKeys) {
+        const i = +k,
+          [x, y] = pos(i);
+        if (x < -z || y < -z || x > innerWidth + z || y > innerHeight + z)
+          continue;
+        for (const e of this.net[i]) {
+          const [u, v] = pos(e.to);
+          if (e.rev && i < e.to) {
+            const d = this.ops.directions[pair(i, e.to)],
+              a = (d?.owner ?? direction(e, i, this.time)) === i ? 1 : -1;
+            const dx = (u - x) * a * 0.14,
+              dy = (v - y) * a * 0.14,
+              m = (x + u) / 2,
+              n = (y + v) / 2;
+            g.circle(m, n, z * 0.16).fill(0x263244);
+            if (d?.until) g.circle(m, n, z * 0.09).fill(0xff673a);
+            else
+              g.moveTo(m - dx, n - dy)
+                .lineTo(m + dx, n + dy)
+                .lineTo(m - dy * 0.5, n + dx * 0.5)
+                .stroke({ color: 0x50f097, width: 2 });
+          }
+          if (e.toll && z > 12) {
+            const m = (x + u) / 2,
+              n = (y + v) / 2;
+            g.roundRect(m - 6, n - 5, 12, 10, 2)
+              .fill(0xf4c357)
+              .rect(m - 2, n - 3, 4, 6)
+              .fill(0x24414b);
+          }
+          if (e.variableLimit && z > 18) {
+            const m = x + (u - x) * 0.58 - (v - y) * 0.32,
+              n = y + (v - y) * 0.58 + (u - x) * 0.32;
+            g.roundRect(m - 7, n - 6, 14, 12, 2)
+              .fill(0x263244)
+              .circle(m, n, 4)
+              .stroke({ color: 0xf35d48, width: 1.8 });
+          }
+          if ((e.guideTo ?? -1) >= 0 && z > 13) {
+            const dx = (u - x) * 0.13,
+              dy = (v - y) * 0.13,
+              m = x + (u - x) * 0.27 - (v - y) * 0.3,
+              n = y + (v - y) * 0.27 + (u - x) * 0.3;
+            g.roundRect(m - 8, n - 6, 16, 12, 2)
+              .fill(0x137cad)
+              .moveTo(m - dx, n - dy)
               .lineTo(m + dx, n + dy)
-              .lineTo(m - dy * 0.5, n + dx * 0.5)
-              .stroke({ color: 0x50f097, width: 2 });
-        }
-        if (e.toll && z > 12) {
-          const m = (x + u) / 2,
-            n = (y + v) / 2;
-          g.roundRect(m - 6, n - 5, 12, 10, 2)
-            .fill(0xf4c357)
-            .rect(m - 2, n - 3, 4, 6)
-            .fill(0x24414b);
-        }
-        if (e.variableLimit && z > 18) {
-          const m = x + (u - x) * 0.58 - (v - y) * 0.32,
-            n = y + (v - y) * 0.58 + (u - x) * 0.32;
-          g.roundRect(m - 7, n - 6, 14, 12, 2)
-            .fill(0x263244)
-            .circle(m, n, 4)
-            .stroke({ color: 0xf35d48, width: 1.8 });
-        }
-        if ((e.guideTo ?? -1) >= 0 && z > 13) {
-          const dx = (u - x) * 0.13,
-            dy = (v - y) * 0.13,
-            m = x + (u - x) * 0.27 - (v - y) * 0.3,
-            n = y + (v - y) * 0.27 + (u - x) * 0.3;
-          g.roundRect(m - 8, n - 6, 16, 12, 2)
-            .fill(0x137cad)
-            .moveTo(m - dx, n - dy)
-            .lineTo(m + dx, n + dy)
-            .lineTo(m - dy * 0.4, n + dx * 0.4)
-            .stroke({ color: 0xffffff, width: 1.7 });
-        }
-        if (e.panel && z > 13) {
-          const warn = e.panel === 2 || !!this.ops.panels[key(i, e.to)];
-          const m = x + (u - x) * 0.35 - (v - y) * 0.34,
-            n = y + (v - y) * 0.35 + (u - x) * 0.34;
-          g.roundRect(m - 8, n - 5, 16, 10, 2)
-            .fill(0x263244)
-            .moveTo(m - 5, n)
-            .lineTo(m + 4, n)
-            .lineTo(m + 1, n - 3)
-            .stroke({ color: warn ? 0xffbe24 : 0x62eea0, width: 2 });
+              .lineTo(m - dy * 0.4, n + dx * 0.4)
+              .stroke({ color: 0xffffff, width: 1.7 });
+          }
+          if (e.panel && z > 13) {
+            const warn = e.panel === 2 || !!this.ops.panels[key(i, e.to)];
+            const m = x + (u - x) * 0.35 - (v - y) * 0.34,
+              n = y + (v - y) * 0.35 + (u - x) * 0.34;
+            g.roundRect(m - 8, n - 5, 16, 10, 2)
+              .fill(0x263244)
+              .moveTo(m - 5, n)
+              .lineTo(m + 4, n)
+              .lineTo(m + 1, n - 3)
+              .stroke({ color: warn ? 0xffbe24 : 0x62eea0, width: 2 });
+          }
         }
       }
-    }
     for (const a of this.ops.incidents) {
       const [x, y] = pos(a.i),
         [b, d] = pos(a.j),
         u = (x + b) / 2,
         v = (y + d) / 2;
+      if (u < -16 || v < -16 || u > innerWidth + 16 || v > innerHeight + 16)
+        continue;
       if (z > 42 && a.start <= this.time && a.kind !== 2) {
         const dx = (b - x) / z,
           dy = (d - y) / z;
@@ -738,6 +868,8 @@ export class Board {
       const d = ((time - start) / duration - 0.5) * 0.95;
       const a = (x + (u - x) * at - (v - y) * d - this.left) * z,
         b = (y + (v - y) * at + (u - x) * d - this.top) * z;
+      if (a < -8 || b < -8 || a > innerWidth + 8 || b > innerHeight + 8)
+        continue;
       g.circle(a, b, z * 0.078)
         .fill(0x243849)
         .circle(a, b, z * 0.047)
@@ -747,6 +879,7 @@ export class Board {
   update(cars: number[][]) {
     this.old = new Map(this.cars.map((a) => [a[0], a]));
     this.cars = cars;
+    this.carIndex.rebuild(cars, (a) => a[1]);
     this.stamp = performance.now();
   }
   move() {
@@ -754,17 +887,29 @@ export class Board {
     let count = 0,
       z = this.z,
       f = this.animate ? Math.min(1, (performance.now() - this.stamp) / 50) : 1;
-    for (let a of this.cars) {
+    const left = this.left,
+      top = this.top,
+      width = innerWidth,
+      height = innerHeight;
+    const visible =
+      z < 3
+        ? []
+        : this.carIndex.query(
+            left,
+            top,
+            left + width / z,
+            top + height / z,
+            2 + 20 / z,
+          );
+    for (let a of visible) {
       let [id, i, j, t, v, l] = a,
         o = this.old.get(id);
       if (o && o[1] === i) t = o[3] + (t - o[3]) * f;
       let [u, b] = xy(i),
         [x, y] = xy(j),
-        angle = Math.atan2(y - b, x - u),
-        dx = (u + (x - u) * t - this.left) * z,
-        dy = (b + (y - b) * t - this.top) * z;
-      if (dx < -20 || dy < -20 || dx > innerWidth + 20 || dy > innerHeight + 20)
-        continue;
+        dx = (u + (x - u) * t - left) * z,
+        dy = (b + (y - b) * t - top) * z;
+      if (dx < -20 || dy < -20 || dx > width + 20 || dy > height + 20) continue;
       let prev = a[7] ?? -1,
         next = a[8] ?? -1;
       if (o && o[1] === i) l = o[5] + (l - o[5]) * f;
@@ -792,9 +937,9 @@ export class Board {
           section(this.net, j, next).offset(a[11] ?? 0),
         );
       }
-      angle = pose.angle;
-      dx = (pose.x - this.left) * z;
-      dy = (pose.y - this.top) * z;
+      const angle = pose.angle;
+      dx = (pose.x - left) * z;
+      dy = (pose.y - top) * z;
       let k = v * 5 + (id % 5);
       if (!this.textures.has(k))
         this.textures.set(

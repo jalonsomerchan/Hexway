@@ -174,11 +174,18 @@ export function route(
   blocked: Record<string, number> = {},
   weather = 0,
 ) {
+  if (start === end) return [start];
+  if (!net[start]?.length || !net[end]?.length) return [];
+  // Admissible lower bound: the fastest possible hex travel, including the
+  // maximum 8% guidance discount. Every other routing cost is non-negative.
+  const lowerPerHex =
+    (0.9 * 3600 * c.km) / Math.min(Math.max(...c.speed), c.max[v] ?? Infinity);
+  const estimate = (i: number) => dist(i, end) * lowerPerHex;
   let heap = new Heap(),
     prev = new Map<number, number>(),
     g = new Map<number, number>(),
     key = start * 7 + (from < 0 ? 6 : side(start, from));
-  heap.push([0, key, 0]);
+  heap.push([estimate(start), key, 0]);
   g.set(key, 0);
   while (heap.a.length) {
     let [, k, d] = heap.pop(),
@@ -255,7 +262,7 @@ export function route(
       if (a < (g.get(h) ?? Infinity)) {
         prev.set(h, k);
         g.set(h, a);
-        heap.push([a, h, a]);
+        heap.push([a + estimate(j), h, a]);
       }
     }
   }

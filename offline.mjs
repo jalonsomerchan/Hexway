@@ -13,6 +13,7 @@ try {
   await page.reload();
   await page.getByText("Modo libre").click();
   await page.getByText("Enorme").click();
+  await page.locator('[data-map-size="128"]').click();
   await page.getByText("Comenzar partida").click();
   await page.waitForFunction(
     () =>

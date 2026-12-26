@@ -1,5 +1,5 @@
 import { cfg as c } from "./config.ts";
-import { id, X, Y, dist, rand, type World } from "./world.ts";
+import { id, X, Y, dist, rand, mapBudget, type World } from "./world.ts";
 import { build, plan, type Net } from "./roads.ts";
 import type { Sim } from "./sim.ts";
 import {
@@ -300,7 +300,9 @@ export function prepareScenario(w: World, scenario: number) {
   return {
     net,
     region: r,
-    cash: scenario === 3 ? 6500 : scenario === 1 ? 8500 : c.budget,
+    cash: Math.round(
+      mapBudget(w.n) * (scenario === 3 ? 0.65 : scenario === 1 ? 0.85 : 1),
+    ),
     demand: scenario === 1 ? 2 : 1,
   };
 }

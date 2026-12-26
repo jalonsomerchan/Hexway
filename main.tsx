@@ -1,6 +1,7 @@
 import { CityModal, CityDirectory } from "./city-modal";
 import type { CityActive } from "./city-stats";
 import { roadProfile, roadSafetyGrade, ruralSurface } from "./road-classes";
+import { miniTerrain } from "./overview";
 import { constructionPlan, workNotices } from "./construction";
 import {
   BuildBubble,
@@ -70,7 +71,15 @@ import {
 import "@fontsource-variable/nunito-sans";
 import "./style.css";
 import { Board, colors } from "./board";
-import { generate, layer, X as col, Y } from "./world";
+import {
+  generate,
+  layer,
+  X as col,
+  Y,
+  defaultMapSize,
+  mapPresets,
+  mapBudget,
+} from "./world";
 import { cfg, names, vehicles, terrain } from "./config";
 import {
   build,
@@ -111,7 +120,7 @@ const use = create(() => ({
     tool: 0,
     touchInput: window.matchMedia("(pointer: coarse)").matches,
     seed: 0,
-    n: 128,
+    n: defaultMapSize,
     free: false,
     road: 5,
     cheap: false,
@@ -227,6 +236,7 @@ function run(
     state: initial(),
     demand: 1,
   };
+  if (!s && !home) game.state.cash = mapBudget(w.n);
   if (!s && !home && scenario) {
     const p = prepareScenario(w, scenario);
     net = p.net;
@@ -247,7 +257,7 @@ function run(
     speed: 1,
     free: game.free,
     seed: w.seed,
-    n: w.n,
+    n: home ? defaultMapSize : w.n,
     msg: "",
   });
   worker = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -919,7 +929,7 @@ function Dialog() {
             <p>
               {free
                 ? "Construye sin límite de presupuesto y ajusta la demanda."
-                : "Conecta ciudades con 10.000 monedas. Cumple metas semanales y evita tres semanas consecutivas en crisis."}
+                : `Conecta ciudades con ${fmt(Math.round(mapBudget(n) * (scenario === 3 ? 0.65 : scenario === 1 ? 0.85 : 1)))} monedas. Cumple metas semanales y evita tres semanas consecutivas en crisis.`}
             </p>
             {!free && (
               <>
@@ -939,16 +949,21 @@ function Dialog() {
               </>
             )}
             <b>Tamaño de la región</b>
-            <div className="row">
-              {["Mediano", "Grande", "Enorme"].map((l, i) => (
+            <div className="scenario-grid">
+              {mapPresets.map((p) => (
                 <button
-                  key={l}
-                  className={n === 128 + 64 * i ? "active" : ""}
-                  onClick={() => set({ n: 128 + 64 * i })}
+                  key={p.n}
+                  data-map-size={p.n}
+                  className={n === p.n ? "active" : ""}
+                  onClick={() => set({ n: p.n })}
                 >
-                  {l}
+                  <strong>{p.label}</strong>
                   <small>
-                    {128 + 64 * i} × {128 + 64 * i}
+                    {p.n} × {p.n} ·{" "}
+                    {(p.spacing * cfg.km).toLocaleString("es-ES", {
+                      maximumFractionDigits: 1,
+                    })}{" "}
+                    km mín.
                   </small>
                 </button>
               ))}
@@ -1701,22 +1716,10 @@ function Mini() {
   let { revision, state } = use(),
     w = board.w;
   let ref = React.useRef<HTMLCanvasElement>(null);
+  const terrain = React.useMemo(() => miniTerrain(w), [w]);
   useEffect(() => {
     let c = ref.current!.getContext("2d")!;
-    for (let y = 0; y < w.n; y++)
-      for (let x = 0; x < w.n; x++) {
-        c.fillStyle = [
-          "#b5df8d",
-          "#60b87c",
-          "#c9ce87",
-          "#908e79",
-          "#42b9eb",
-          "#42b9eb",
-          "#86ccc5",
-          "#49875d",
-        ][w.t[y * 512 + x]];
-        c.fillRect(x, y, 1, 1);
-      }
+    c.drawImage(terrain, 0, 0);
     c.fillStyle = "#28384a";
     Object.keys(board.net).forEach((i) => c.fillRect(col(+i), Y(+i), 2, 2));
     w.cities.forEach((a) => {
@@ -1731,7 +1734,7 @@ function Mini() {
       c.arc(col(ev.i), Y(ev.i), w.n / 34, 0, 7);
       c.fill();
     }
-  }, [revision, w, state.ops.incidents.map((a) => a.id).join()]);
+  }, [revision, w, terrain, state.ops.incidents.map((a) => a.id).join()]);
   return (
     <canvas
       className="mini"

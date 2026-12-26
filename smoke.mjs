@@ -16,6 +16,7 @@ try {
     page.setDefaultTimeout(5000);
     await page.goto(process.env.URL || "http://localhost:5173/");
     await page.getByText("Nuevo desafío").click();
+    await page.locator('[data-map-size="128"]').click();
     await page.getByText("Comenzar partida").click();
     await page.waitForTimeout(600);
     await page.getByTitle("Carreteras").click();
