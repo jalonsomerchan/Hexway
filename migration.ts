@@ -1,3 +1,4 @@
+import { safetyLedger } from "./safety.ts";
 import { regional } from "./region.ts";
 import { normalize } from "./mobility.ts";
 import { defaults } from "./roads.ts";
@@ -13,11 +14,24 @@ export function migrate(s: Save): Save {
     ...oldRegion,
   };
   if (s.version === 2) {
-    s.state.ops = { ...operations(), ...s.state.ops };
+    s.state.ops = {
+      ...operations(),
+      ...s.state.ops,
+      safety: { ...safetyLedger(), ...s.state.ops?.safety },
+    };
+    for (const m of Object.values(s.state.ops.stats)) {
+      m.speedSamples ??= 0;
+      m.speedTotal ??= 0;
+      m.violations ??= 0;
+      m.riskTotal ??= 0;
+    }
     for (const edges of Object.values(s.net))
       for (const e of edges) {
         e.aux ??= 0;
         e.toll ??= 0;
+        e.approach ??= -1;
+        e.raised ??= false;
+        e.school ??= false;
       }
     for (const a of s.state.cars)
       if (a.l === -2 && !a.passing) {

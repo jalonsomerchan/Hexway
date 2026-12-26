@@ -1,3 +1,4 @@
+import { driver, posted } from "./safety.ts";
 import { accessibility } from "./mobility.ts";
 import { command } from "./operations.ts";
 import { Sim } from "./sim.ts";
@@ -42,6 +43,13 @@ function send(save = false, exit = false) {
                   route: a.p.slice(a.k),
                   v: a.v,
                   speed: a.s,
+                  profile: a.v < 4 && !a.rescue ? driver(a.id) : undefined,
+                  limit: (() => {
+                    const e = sim.net[a.p[a.k]]?.find(
+                      (e) => e.to === a.p[a.k + 1],
+                    );
+                    return e ? posted(e, a.l) : undefined;
+                  })(),
                 }
               : null;
           })(),

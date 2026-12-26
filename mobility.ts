@@ -22,6 +22,9 @@ export function normalize(e: Edge) {
       lanes: 2,
       median: true,
       rule: 0,
+      approach: -1,
+      raised: false,
+      school: false,
       cross: false,
       access: false,
       sidewalk: false,
@@ -48,6 +51,9 @@ export function problem(net: Net) {
         (a) =>
           a.lanes !== 2 ||
           a.rule ||
+          a.approach > 0 ||
+          a.raised ||
+          a.school ||
           a.cross ||
           !a.median ||
           a.ring ||
@@ -59,7 +65,13 @@ export function problem(net: Net) {
       )
     )
       return "Autovía · 2+2 con mediana y sin cruces a nivel.";
-    if (es.some((a) => a.type === 15 && (a.rule === 3 || a.cross)))
+    if (
+      es.some(
+        (a) =>
+          a.type === 15 &&
+          (a.rule === 3 || a.approach === 3 || a.cross || a.raised || a.school),
+      )
+    )
       return "Las rampas no admiten pasos de peatones ni semáforos.";
     if (es.some((a) => a.ring && a.rule === 3))
       return "No se admiten semáforos dentro de una rotonda.";
@@ -95,6 +107,8 @@ export function canPass(
     !e.cross &&
     !e.ring &&
     !e.bump &&
+    !e.raised &&
+    !e.school &&
     !e.turn &&
     e.exclusive < 0 &&
     angle < 2 &&

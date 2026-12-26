@@ -1,4 +1,10 @@
 import {
+  BuildBubble,
+  JunctionEditor,
+  RoadSafety,
+  SafetyStats,
+} from "./safety-ui";
+import {
   FacilityCard,
   CityCard,
   TripCard,
@@ -113,7 +119,12 @@ const use = create(() => ({
     zone: [] as number[],
     zmask: 63,
     delivery: false,
-    pending: null as null | { net: Net; cost: number },
+    pending: null as null | {
+      net: Net;
+      cost: number;
+      anchor?: number;
+      title?: string;
+    },
     brush: 0,
     filter: -1,
     mode: 0,
@@ -266,6 +277,14 @@ function run(
         notify("Cola importante · Consulta Estadísticas → Colas");
         alert = stamp + 30000;
       }
+      if (d.s.ops.safety.accidents > get().state.ops.safety.accidents)
+        notify(
+          d.s.ops.safety.lastCause +
+            " · accidente" +
+            (game.free ? "" : " · −" + d.s.ops.safety.lastLoss + " monedas"),
+        );
+      if (d.s.ops.safety.bonus > get().state.ops.safety.bonus)
+        notify("Objetivo de seguridad · +" + cfg.safetyBonus + " monedas");
       if (d.s.ops.goals.won.length > get().state.ops.goals.won.length)
         notify(bonusNames[d.s.ops.goals.won.at(-1)] + " · +" + cfg.bonus);
       if (d.s.wins > get().state.wins)
@@ -347,11 +366,11 @@ function send(command: Command) {
     return notify("Presupuesto insuficiente");
   worker.postMessage({ command, save: true });
 }
-function preview(net: Net, cost: number) {
+function preview(net: Net, cost: number, anchor?: number, title?: string) {
   const issue = problem(net);
   if (issue) return notify(issue);
-  if (!cost) return change(net, cost);
-  set({ pending: { net, cost } });
+  if (!cost && anchor === undefined) return change(net, cost);
+  set({ pending: { net, cost, anchor, title } });
 }
 function change(net: Net, cost: number, record = true) {
   const issue = problem(net);
@@ -403,6 +422,7 @@ function select(i: number, drag = false) {
     return;
   }
   if (t === 7) {
+    set({ pending: null });
     const { center, rotation } = snap(board.net, i);
     set({ center, params: { ...get().params, rotation } });
     return;
@@ -824,179 +844,209 @@ function Roads() {
     [size, resize] = useState(1),
     [count, resizeLanes] = useState(1),
     circle = ring(board.net, path[0], count, size);
+  const canBuild = (cost: number) => free || state.cash >= cost;
+  const confirmRoad = () => change(b.next, b.total);
+  const confirmCircle = () => change(circle.next, circle.total);
   return (
-    <section className="roads">
-      <header>
-        {names[road]}
-        {road === 5 && (
-          <button
-            title="Cambiar carriles por sentido"
-            className="profile"
-            onClick={() => profileIndex((profile + 1) % profiles.length)}
-          >
-            {outbound}+{inbound}
-          </button>
-        )}
-        {road === 6 && <small>2+2 · Acceso por rampa</small>}
-        <button onClick={() => tool(0)}>
-          <X />
-        </button>
-      </header>
-      <div className="categories">
-        <button
-          disabled={!free && state.region.tier < 1}
-          onClick={() => tool(7)}
-        >
-          Enlaces de autovía
-        </button>
-        {["Red", "Urbana", "Obras"].map((l, k) => (
-          <button
-            key={k}
-            className={category === k ? "chosen" : ""}
-            onClick={() => {
-              group(k);
-              set({ road: [5, 0, 11][k], path: [] });
-            }}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
-      <div
-        className="cards"
-        onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
-      >
-        {names.map(
-          (l, i) =>
-            (category === 0
-              ? [5, 3, 6, 14, 15]
-              : category === 1
-                ? [0, 1, 2, 4, 7, 8, 9, 10]
-                : [11, 12, 13, 14, 15]
-            ).includes(i) && (
-              <button
-                key={l}
-                className={road === i ? "active" : ""}
-                disabled={
-                  !free &&
-                  (([6, 15].includes(i) && state.region.tier < 1) ||
-                    ([12, 13].includes(i) && state.region.tier < 2))
-                }
-                onClick={() =>
-                  set({
-                    road: i,
-                    path:
-                      i === 14 || road === 14
-                        ? []
-                        : cheap && path.length > 1
-                          ? plan(w, path[0], path.at(-1)!, i, true)
-                          : path,
-                  })
-                }
-              >
-                {i === 14 ? (
-                  <CirclePreview diameter={size} lanes={count} />
-                ) : (
-                  <svg width="66" height="27" viewBox="0 0 66 27">
-                    <path
-                      d="M0 22Q29 22 33 14T66 6"
-                      stroke={
-                        i === 9 ? "#0c9d6c" : i === 8 ? "#dca574" : "#44586b"
-                      }
-                      strokeWidth={8 + 3 * cfg.lanes[i]}
-                      fill="none"
-                    />
-                    <path
-                      d="M0 22Q29 22 33 14T66 6"
-                      stroke="#fff"
-                      strokeWidth="1.5"
-                      strokeDasharray="5 4"
-                      fill="none"
-                    />
-                  </svg>
-                )}
-                {l}
-                <small>
-                  {cfg.price[i]} / {i === 14 ? "nodo" : "hex"}
-                </small>
-              </button>
-            ),
-        )}
-      </div>
-      {!free && state.region.tier < 2 && (
-        <small>
-          Desbloqueos:{" "}
-          {state.region.tier === 0
-            ? "autovías y enlaces tras el primer objetivo"
-            : "túneles y vías elevadas tras el segundo objetivo"}
-        </small>
-      )}
-      {road === 14 ? (
-        <div className="row">
-          <button onClick={() => resizeLanes(3 - count)}>
-            {count} carril{count > 1 ? "es" : ""}
-          </button>
-          <button onClick={() => resize(3 - size)}>
-            {size === 1 ? "Compacta" : "Grande"}
-          </button>
-          {!path.length ? (
-            <small>Toca un cruce</small>
-          ) : circle.error ? (
-            <small>{circle.error}</small>
-          ) : (
+    <>
+      <section className="roads">
+        <header>
+          {names[road]}
+          {road === 5 && (
             <button
-              className="active"
-              onClick={() => change(circle.next, circle.total)}
+              title="Cambiar carriles por sentido"
+              className="profile"
+              onClick={() => profileIndex((profile + 1) % profiles.length)}
             >
-              Crear · {circle.total}
+              {outbound}+{inbound}
             </button>
           )}
-        </div>
-      ) : (
-        <div className="row">
-          <button
-            onClick={() =>
-              set({
-                cheap: !cheap,
-                path:
-                  path.length > 1
-                    ? plan(w, path[0], path.at(-1)!, road, !cheap)
-                    : path,
-              })
-            }
-          >
-            {cheap ? "Menor coste" : "Directa"}
+          {road === 6 && <small>2+2 · Acceso por rampa</small>}
+          <button onClick={() => tool(0)}>
+            <X />
           </button>
-          {path.length > 1 ? (
-            <>
-              <small>
-                {((path.length - 1) * cfg.km).toFixed(1)} km ·{" "}
-                {Math.round(b.time)} s · {b.special} obras
-                <br />
-                {upkeep(b.next) - upkeep(board.net)} / semana ·{" "}
-                {road === 1 || road === 15 ? "1 sentido" : "2 sentidos"}
-              </small>
-              <button onClick={() => set({ path: [] })}>
-                <X />
-              </button>
-              <button
-                className="active"
-                onClick={() => change(b.next, b.total)}
-              >
-                <Check />
-                {fmt(b.total)}
-              </button>
-            </>
-          ) : (
-            <small>
-              {path.length
-                ? "Toca el destino"
-                : "Arrastra o toca el inicio y el destino"}
-            </small>
+        </header>
+        <div className="categories">
+          <button
+            disabled={!free && state.region.tier < 1}
+            onClick={() => tool(7)}
+          >
+            Enlaces de autovía
+          </button>
+          {["Red", "Urbana", "Obras"].map((l, k) => (
+            <button
+              key={k}
+              className={category === k ? "chosen" : ""}
+              onClick={() => {
+                group(k);
+                set({ road: [5, 0, 11][k], path: [] });
+              }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <div
+          className="cards"
+          onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
+        >
+          {names.map(
+            (l, i) =>
+              (category === 0
+                ? [5, 3, 6, 14, 15]
+                : category === 1
+                  ? [0, 1, 2, 4, 7, 8, 9, 10]
+                  : [11, 12, 13, 14, 15]
+              ).includes(i) && (
+                <button
+                  key={l}
+                  className={road === i ? "active" : ""}
+                  disabled={
+                    !free &&
+                    (([6, 15].includes(i) && state.region.tier < 1) ||
+                      ([12, 13].includes(i) && state.region.tier < 2))
+                  }
+                  onClick={() =>
+                    set({
+                      road: i,
+                      path:
+                        i === 14 || road === 14
+                          ? []
+                          : cheap && path.length > 1
+                            ? plan(w, path[0], path.at(-1)!, i, true)
+                            : path,
+                    })
+                  }
+                >
+                  {i === 14 ? (
+                    <CirclePreview diameter={size} lanes={count} />
+                  ) : (
+                    <svg width="66" height="27" viewBox="0 0 66 27">
+                      <path
+                        d="M0 22Q29 22 33 14T66 6"
+                        stroke={
+                          i === 9 ? "#0c9d6c" : i === 8 ? "#dca574" : "#44586b"
+                        }
+                        strokeWidth={8 + 3 * cfg.lanes[i]}
+                        fill="none"
+                      />
+                      <path
+                        d="M0 22Q29 22 33 14T66 6"
+                        stroke="#fff"
+                        strokeWidth="1.5"
+                        strokeDasharray="5 4"
+                        fill="none"
+                      />
+                    </svg>
+                  )}
+                  {l}
+                  <small>
+                    {cfg.price[i]} / {i === 14 ? "nodo" : "hex"}
+                  </small>
+                </button>
+              ),
           )}
         </div>
-      )}
-    </section>
+        {!free && state.region.tier < 2 && (
+          <small>
+            Desbloqueos:{" "}
+            {state.region.tier === 0
+              ? "autovías y enlaces tras el primer objetivo"
+              : "túneles y vías elevadas tras el segundo objetivo"}
+          </small>
+        )}
+        {road === 14 ? (
+          <div className="row">
+            <button onClick={() => resizeLanes(3 - count)}>
+              {count} carril{count > 1 ? "es" : ""}
+            </button>
+            <button onClick={() => resize(3 - size)}>
+              {size === 1 ? "Compacta" : "Grande"}
+            </button>
+            {!path.length ? (
+              <small>Toca un cruce</small>
+            ) : circle.error ? (
+              <small>{circle.error}</small>
+            ) : (
+              <button
+                className="active"
+                disabled={!canBuild(circle.total)}
+                onClick={confirmCircle}
+              >
+                Crear · {circle.total}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="row">
+            <button
+              onClick={() =>
+                set({
+                  cheap: !cheap,
+                  path:
+                    path.length > 1
+                      ? plan(w, path[0], path.at(-1)!, road, !cheap)
+                      : path,
+                })
+              }
+            >
+              {cheap ? "Menor coste" : "Directa"}
+            </button>
+            {path.length > 1 ? (
+              <>
+                <small>
+                  {((path.length - 1) * cfg.km).toFixed(1)} km ·{" "}
+                  {Math.round(b.time)} s · {b.special} obras
+                  <br />
+                  {upkeep(b.next) - upkeep(board.net)} / semana ·{" "}
+                  {road === 1 || road === 15 ? "1 sentido" : "2 sentidos"}
+                </small>
+                <button onClick={() => set({ path: [] })}>
+                  <X />
+                </button>
+                <button
+                  className="active"
+                  disabled={!canBuild(b.total)}
+                  onClick={confirmRoad}
+                >
+                  <Check />
+                  {fmt(b.total)}
+                </button>
+              </>
+            ) : (
+              <small>
+                {path.length
+                  ? "Toca el destino"
+                  : "Arrastra o toca el inicio y el destino"}
+              </small>
+            )}
+          </div>
+        )}
+      </section>
+      {road === 14 && path.length > 0 && !circle.error ? (
+        <BuildBubble
+          board={board}
+          anchor={path[0]}
+          title="Rotonda"
+          cost={circle.total}
+          canBuild={canBuild(circle.total)}
+          cancel={() => set({ path: [] })}
+          confirm={confirmCircle}
+        />
+      ) : road !== 14 && path.length > 1 ? (
+        <BuildBubble
+          board={board}
+          anchor={path[Math.floor(path.length / 2)]}
+          title={names[road]}
+          cost={b.total}
+          length={(path.length - 1) * cfg.km}
+          speed={cfg.speed[road]}
+          canBuild={canBuild(b.total)}
+          cancel={() => set({ path: [] })}
+          confirm={confirmRoad}
+        />
+      ) : null}
+    </>
   );
 }
 function Inspector() {
@@ -1013,6 +1063,12 @@ function Inspector() {
       price = 0;
     if (p.type !== undefined && p.type !== e.type)
       return notify("Sustituye el tipo desde Carreteras.");
+    if (p.overpass) p.raised = false;
+    if (p.raised) {
+      p.cross = true;
+      p.overpass = false;
+    }
+    if (p.cross === false) p.raised = false;
     if (p.sidewalk !== undefined && e.type !== 8)
       p.mask = p.sidewalk ? e.mask | 32 : e.mask & ~32;
     next[i] = edges.map((a) => {
@@ -1034,7 +1090,11 @@ function Inspector() {
           (b.cross && !a.cross ? cfg.walk : 0) +
           (b.rule === 3 && a.rule !== 3 ? cfg.signal : 0) +
           Math.max(0, b.lanes - a.lanes) * cfg.extra +
-          (!a.toll && b.toll ? 80 : 0);
+          (!a.toll && b.toll ? 80 : 0) +
+          (!a.bump && b.bump ? cfg.bumpCost : 0) +
+          (!a.radar && b.radar ? cfg.radarCost : 0) +
+          (!a.raised && b.raised ? cfg.raisedCost : 0) +
+          (!a.school && b.school ? cfg.schoolCost : 0);
       price += cost;
       b.paid += cost;
       return b;
@@ -1208,6 +1268,15 @@ function Inspector() {
               </div>
             </label>
           )}
+          <JunctionEditor i={i} net={net} apply={preview} />
+          <RoadSafety
+            i={i}
+            e={e}
+            w={board.w}
+            net={net}
+            o={get().state.ops}
+            apply={patch}
+          />
           <Advanced
             key={i + "-" + e.to}
             i={i}
@@ -1233,6 +1302,7 @@ function Inspector() {
                       (k) =>
                         ![
                           "type",
+                          "approach",
                           "aux",
                           "ring",
                           "diameter",
@@ -1275,24 +1345,26 @@ function Inspector() {
               />
             </label>
           ))}
-          <div className="row">
-            {["Libre", "STOP", "Ceda", "Semáforo"].map((l, k) => (
-              <button
-                key={l}
-                className={e.rule === k ? "active" : ""}
-                onClick={() =>
-                  patch({
-                    rule: k,
-                    auto: edges[0].auto,
-                    green: edges[0].green,
-                    red: edges[0].red,
-                  })
-                }
-              >
-                {l}
-              </button>
-            ))}
-          </div>
+          {(net[i]?.length ?? 0) < 3 && (
+            <div className="row">
+              {["Libre", "STOP", "Ceda", "Semáforo"].map((l, k) => (
+                <button
+                  key={l}
+                  className={e.rule === k ? "active" : ""}
+                  onClick={() =>
+                    patch({
+                      rule: k,
+                      auto: edges[0].auto,
+                      green: edges[0].green,
+                      red: edges[0].red,
+                    })
+                  }
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
           {e.rule === 3 && (
             <>
               <label>
@@ -1340,7 +1412,7 @@ function Inspector() {
                   "Paso de peatones",
                   "Badén",
                   "Mediana",
-                  "Radar · margen del 8 %",
+                  "Radar · controla excesos",
                   "Barrera de acceso",
                   "Paso a desnivel",
                   "Carril de giro (2+ carriles)",
@@ -1675,6 +1747,7 @@ function Game() {
             }}
           >
             {titles[ev.kind]} · {Math.ceil(ev.end - s.time)} s
+            {ev.loss ? " · −" + ev.loss : ""}
           </button>
         ))}
       </div>
@@ -1760,10 +1833,9 @@ function Game() {
           w={w}
           center={get().center}
           params={get().params}
-          setParams={(params) => set({ params })}
+          setParams={(params) => set({ params, pending: null })}
           commit={(n, c) => {
-            change(n, c);
-            set({ center: -1 });
+            preview(n, c, get().center, "Enlace de autovía");
           }}
         />
       ) : t === 6 ? (
@@ -1788,6 +1860,7 @@ function Game() {
               <X />
             </button>
           </header>
+          <SafetyStats o={s.ops} free={free} />
           <RegionStats
             s={s}
             capture={() => send({ action: "compare", value: 0 })}
@@ -1849,6 +1922,9 @@ function Game() {
               "Accidentes",
               "Desgaste",
               "Zonas",
+              "Límites",
+              "Exceso de velocidad",
+              "Riesgo vial",
             ].map((l, k) => (
               <button
                 key={k}
@@ -1863,6 +1939,15 @@ function Game() {
               </button>
             ))}
           </div>
+          {mode >= 12 && (
+            <small>
+              {mode === 12
+                ? "Verde ≤30 · Amarillo ≤50 · Naranja ≤90 · Azul >90 km/h · Acércate para leer cifras"
+                : mode === 13
+                  ? "Verde <5% · amarillo 5–20% · rojo >20% · gris sin muestras"
+                  : "Verde bajo · amarillo moderado · rojo alto · gris sin muestras"}
+            </small>
+          )}
         </section>
       ) : cell >= 0 ? (
         <Inspector />
@@ -1907,7 +1992,24 @@ function App() {
     >
       {a.home ? <Menu /> : <Game />}
       <Dialog />
-      {a.pending && (
+      {a.pending?.anchor !== undefined && (
+        <BuildBubble
+          board={board}
+          anchor={a.pending.anchor}
+          title={a.pending.title ?? "Construcción"}
+          cost={a.pending.cost}
+          canBuild={a.free || a.state.cash >= a.pending.cost}
+          cancel={() => set({ pending: null })}
+          confirm={() => {
+            const p = get().pending;
+            if (p) {
+              change(p.net, p.cost);
+              set({ pending: null, center: -1 });
+            }
+          }}
+        />
+      )}
+      {a.pending && a.pending.anchor === undefined && (
         <div className="shade">
           <section className="dialog">
             <header>Confirmar modificación</header>

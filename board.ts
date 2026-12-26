@@ -1,3 +1,4 @@
+import { observations, posted } from "./safety";
 import type { Facility } from "./region.ts";
 import { cfg } from "./config.ts";
 import { trajectory, ringPose, section } from "./geometry.ts";
@@ -55,6 +56,8 @@ export class Board {
   traffic = new Container();
   walkers = new Graphics();
   labels = new Container();
+  speedLabels = new Container();
+  speedPool: Text[] = [];
   sectors = new Map<string, Sprite>();
   fleet: Sprite[] = [];
   textures = new Map<number, Texture>();
@@ -95,6 +98,7 @@ export class Board {
       this.traffic,
       this.walkers,
       this.labels,
+      this.speedLabels,
       this.weather,
     );
     this.app.ticker.add(() => {
@@ -311,6 +315,7 @@ export class Board {
       let [x, y] = xy(i);
       return [(x - this.left) * z, (y - this.top) * z] as const;
     };
+    let labelCount = 0;
     if (this.mode)
       for (let k of this.visibleKeys) {
         let i = +k,
@@ -339,14 +344,77 @@ export class Board {
               (this.ops.stats[key(i, e.to)]?.wear || 0) / 100,
               e.zone === 63 ? 0 : 1,
             ][this.mode];
+          const obs = stat ? observations(stat) : null;
+          const shade =
+            this.mode === 12
+              ? posted(e) <= 30
+                ? 0x00c993
+                : posted(e) <= 50
+                  ? 0xffbe24
+                  : posted(e) <= 90
+                    ? 0xea7529
+                    : 0x267ae6
+              : this.mode === 13
+                ? !obs?.count
+                  ? 0x9ca5ac
+                  : obs.excess > 20
+                    ? 0xeb5038
+                    : obs.excess >= 5
+                      ? 0xffbe24
+                      : 0x00c993
+                : this.mode === 14
+                  ? !obs?.count
+                    ? 0x9ca5ac
+                    : obs.risk > 2.5
+                      ? 0xeb5038
+                      : obs.risk > 1
+                        ? 0xffbe24
+                        : 0x00c993
+                  : f > 0.66
+                    ? 0xeb5038
+                    : f > 0.33
+                      ? 0xffbe24
+                      : 0x00c993;
+          if (this.mode === 12 && z >= 35 && e.lanes && labelCount < 120) {
+            const back = this.net[e.to]?.find((f) => f.to === i);
+            if (!back?.lanes || posted(back) !== posted(e) || i < e.to) {
+              let txt = this.speedPool[labelCount];
+              if (!txt) {
+                txt = new Text({
+                  text: "",
+                  style: {
+                    fontFamily: "Nunito Sans Variable, sans-serif",
+                    fontSize: 12,
+                    fontWeight: "900",
+                    fill: "#fff",
+                    stroke: { color: "#17374a", width: 3 },
+                  },
+                  resolution: 2,
+                });
+                txt.anchor.set(0.5);
+                this.speedPool.push(txt);
+                this.speedLabels.addChild(txt);
+              }
+              const value = String(posted(e));
+              if (txt.text !== value) txt.text = value;
+              txt.position.set(
+                x + (a - x) * 0.47 - (b - y) * 0.12,
+                y + (b - y) * 0.47 + (a - x) * 0.12,
+              );
+              txt.visible = true;
+              labelCount++;
+            }
+          }
           g.moveTo(x, y)
             .lineTo((a + x) / 2, (b + y) / 2)
             .stroke({
               width: z * 0.29,
-              color: f > 0.66 ? 0xeb5038 : f > 0.33 ? 0xffbe24 : 0x00c993,
+              color: shade,
             });
         }
       }
+    for (let n = labelCount; n < this.speedPool.length; n++)
+      this.speedPool[n].visible = false;
     if (this.mode === 5 || this.mode === 6)
       for (let a of this.w.cities)
         g.circle(...pos(a.i), z).fill({

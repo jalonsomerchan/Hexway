@@ -13,6 +13,9 @@ export const defaults = (type: number) => ({
       : 31,
   ban: 0,
   rule: 0,
+  approach: -1, // control of this incoming arm at its destination; -1 = legacy
+  raised: false,
+  school: false,
   green: 5,
   red: 5,
   access: type !== 6,
@@ -133,9 +136,10 @@ export function limit(e: Edge, v: number, angle = 0) {
   return (
     Math.min(
       e.speed,
+      e.school ? 30 : Infinity,
       c.speed[e.type],
       e.type === 5 ? c.conventional[v] : c.max[v],
-      e.bump ? 20 : 150,
+      e.bump || e.raised ? 20 : 150,
       e.cross && !e.overpass ? 35 : 150,
       e.parking ? 40 : 150,
     ) *
@@ -206,6 +210,9 @@ export function route(
       let posted = 0;
       for (let m = blocked[pair(i, j)] || 0; m < e.lanes; m++)
         if (laneOK(e, m, v)) posted = Math.max(posted, e.limits[m] || e.speed);
+      const approachRule = incoming
+        ? (net[incoming.to]?.find((f) => f.to === i)?.approach ?? -1)
+        : -1;
       let angle = entry === 6 ? 0 : Math.abs(3 - Math.abs(entry - b)),
         a =
           d +
@@ -217,7 +224,8 @@ export function route(
             ? c.detour
             : 0) +
           (e.ring ? c.ringSeconds : 0) +
-          ([0, 2, 1, e.red / 2][e.rule] || 0),
+          ([0, 2, 0.35, e.red / 2][approachRule >= 0 ? approachRule : e.rule] ||
+            0),
         h = j * 7 + side(j, i);
       if (a < (g.get(h) ?? Infinity)) {
         prev.set(h, k);

@@ -1,3 +1,10 @@
+import {
+  safetyLedger,
+  posted,
+  riskFactor,
+  junctionVisibility,
+} from "./safety.ts";
+import { spacing } from "./passing.ts";
 import { challenges } from "./challenges.ts";
 import { cfg as c } from "./config.ts";
 import { key, pair } from "./mobility.ts";
@@ -13,6 +20,8 @@ export type Event = {
   closed: number;
   arrived: number[];
   id: number;
+  cause?: string;
+  loss?: number;
 };
 export type Metric = {
   day: number;
@@ -24,10 +33,21 @@ export type Metric = {
   lanes: number[];
   queue: number;
   sum: number;
+  speedSamples?: number;
+  speedTotal?: number;
+  violations?: number;
+  riskTotal?: number;
 };
-export type Command = { action: string; i?: number; j?: number; value: number };
+export type Command = {
+  action: string;
+  i?: number;
+  j?: number;
+  value: number;
+  cause?: string;
+};
 export function operations() {
   return {
+    safety: safetyLedger(),
     panels: {} as Record<string, number>,
     dispatch: [] as Car[],
     goals: challenges(),
@@ -61,6 +81,10 @@ export function metric(op: Ops, i: number, j: number, t: number) {
     lanes: [],
     queue: 0,
     sum: 0,
+    speedSamples: 0,
+    speedTotal: 0,
+    violations: 0,
+    riskTotal: 0,
   });
   if (m.day !== day) {
     m.history.push(m.flow);
@@ -70,7 +94,10 @@ export function metric(op: Ops, i: number, j: number, t: number) {
   }
   return m;
 }
-export function command(sim: Sim, { action, i = 0, j = 0, value }: Command) {
+export function command(
+  sim: Sim,
+  { action, i = 0, j = 0, value, cause }: Command,
+) {
   const { state: s, net } = sim,
     o = s.ops,
     t = s.time;
@@ -123,6 +150,17 @@ export function command(sim: Sim, { action, i = 0, j = 0, value }: Command) {
   o.incidents.push(ev);
   if (!work) {
     o.lastCrash = t;
+    ev.cause = cause ?? "Incidencia vial";
+    ev.loss = c.accidentLoss[ev.kind] ?? c.accidentLoss[0];
+    o.safety.accidents++;
+    o.safety.weeklyCrashes++;
+    o.safety.losses += ev.loss;
+    o.safety.lastLoss = ev.loss;
+    o.safety.lastCause = ev.cause;
+    if (!sim.free) {
+      s.cash -= ev.loss;
+      s.spent += ev.loss;
+    }
     metric(o, i, j, t).accidents++;
   }
   if (start <= t) activate(sim, ev);
@@ -298,7 +336,23 @@ export function sample(sim: Sim) {
     !o.incidents.some((a) => a.kind === 2)
   )
     command(sim, { action: "later", value: 1, i: repair[0], j: repair[1] });
-  let candidate: Car | undefined;
+  let candidate: { car: Car; risk: number; cause: string } | undefined;
+  let totalRisk = 0,
+    exposure = 0;
+  // One bounded occupancy pass per simulated second, not per vehicle per tick.
+  const rows = new Map<string, Car[]>();
+  for (const a of s.cars) {
+    if (a.v >= 4) continue;
+    const k = key(a.p[a.k], a.p[a.k + 1]) + "-" + a.l;
+    const row = rows.get(k);
+    if (row) row.push(a);
+    else rows.set(k, [a]);
+  }
+  const leaders = new Map<number, Car>();
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.x - b.x);
+    for (let n = 0; n < row.length - 1; n++) leaders.set(row[n].id, row[n + 1]);
+  }
   for (const a of s.cars) {
     if (a.v === 5) continue;
     const m = metric(o, a.p[a.k], a.p[a.k + 1], t);
@@ -309,32 +363,91 @@ export function sample(sim: Sim) {
       m.queue++;
       m.wait++;
     }
-    if (
-      a.v < 4 &&
-      !a.rescue &&
-      a.s > 10 &&
-      (!candidate || rand(a.id + Math.floor(t)) < 0.1)
-    )
-      candidate = a;
+    if (a.v < 4 && !a.rescue) {
+      const i = a.p[a.k],
+        j = a.p[a.k + 1],
+        e = sim.net[i]?.find((f) => f.to === j);
+      if (!e) continue;
+      exposure++;
+      const urban = sim.urban.has(i) || sim.urban.has(j);
+      const out = sim.net[j]?.find((f) => f.to === a.p[a.k + 2]);
+      const junction = (sim.net[j]?.length ?? 0) > 2 && a.x > 0.6 && !!out;
+      const rule = (e.approach ?? -1) >= 0 ? e.approach : (out?.rule ?? 0);
+      const vis = junctionVisibility(sim.w, sim.net, i, j, urban, a.p[a.k + 2]);
+      const lead = leaders.get(a.id);
+      const gap = lead ? lead.x - a.x : Infinity;
+      const desiredGap = lead ? spacing(a, lead, o.weather) * 1.4 : 0;
+      const gapRisk =
+        lead && gap < desiredGap
+          ? Math.min(
+              2,
+              ((1 - gap / desiredGap) * a.s) / 25 +
+                Math.max(0, a.s - lead.s) / 25,
+            )
+          : 0;
+      const brakingRisk = a.hardBrake ?? 0;
+      a.hardBrake = 0;
+      const risk = riskFactor(
+        e,
+        a.s,
+        urban,
+        o.weather,
+        m.wear,
+        rule,
+        vis,
+        junction,
+        gapRisk + brakingRisk,
+        a.l,
+      );
+      m.speedSamples = (m.speedSamples ?? 0) + 1;
+      m.speedTotal = (m.speedTotal ?? 0) + a.s;
+      m.violations = (m.violations ?? 0) + Number(a.s > posted(e, a.l) + 1);
+      m.riskTotal = (m.riskTotal ?? 0) + risk;
+      if (a.s > 8 && !(sim.blocked[pair(i, j)] ?? 0)) {
+        const cause =
+          a.s > posted(e, a.l) + 3
+            ? "Exceso de velocidad"
+            : junction && rule !== 1 && rule !== 3
+              ? "Cruce y visibilidad"
+              : urban && a.s > 40
+                ? "Velocidad urbana"
+                : o.weather
+                  ? "Meteorología y frenado"
+                  : gapRisk + brakingRisk > 0.3
+                    ? "Distancia de seguridad y frenado"
+                    : "Riesgo vial";
+        totalRisk += risk;
+        if (!candidate || rand(a.id + Math.floor(t) * 137) < risk / totalRisk)
+          candidate = { car: a, risk, cause };
+      }
+    }
   }
-  if (candidate && t - o.lastCrash > c.cooldown && !o.incidents.length) {
-    const a = candidate,
-      i = a.p[a.k],
-      j = a.p[a.k + 1],
-      m = metric(o, i, j, t);
-    const risk =
-      c.crashChance *
-      (1 +
-        m.queue * 0.25 +
-        o.weather * 0.25 +
-        m.wear / 100 +
-        sim.net[i].length * 0.1);
-    if (rand(sim.w.seed + Math.floor(t) * 217) < risk)
+  o.safety.exposure += exposure;
+  o.safety.weeklyExposure += exposure;
+  if (
+    candidate &&
+    t - o.lastCrash > c.cooldown &&
+    o.incidents.filter((e) => e.kind !== 2).length < 2
+  ) {
+    const { car: a, risk, cause } = candidate;
+    const i = a.p[a.k],
+      j = a.p[a.k + 1];
+    // Saturating exposure prevents a large network from creating a crash every tick.
+    const chance = Math.min(
+      0.2,
+      (c.crashChance * totalRisk) / Math.sqrt(Math.max(1, exposure)),
+    );
+    if (rand(sim.w.seed + Math.floor(t) * 217) < chance)
       command(sim, {
         action: "random",
         i,
         j,
-        value: rand(a.id + sim.w.seed) < 0.22 ? 2 : 1,
+        value:
+          rand(a.id + sim.w.seed + Math.floor(t)) <
+          Math.min(0.65, 0.12 + risk * 0.055)
+            ? 2
+            : 1,
+        cause,
       });
   }
 }

@@ -19,6 +19,7 @@ import {
 import type { World } from "./world";
 import type { Net } from "./roads";
 import type { initial } from "./sim";
+import { driverNames } from "./safety";
 import { vehicles } from "./config";
 export type Trip = {
   id: number;
@@ -27,6 +28,8 @@ export type Trip = {
   route: number[];
   v: number;
   speed: number;
+  profile?: number;
+  limit?: number;
 };
 const icons = [Fuel, Coffee, Warehouse];
 export const placeName = (w: World, r: Regional, i: number) =>
@@ -192,6 +195,21 @@ export function TripCard({
           <Gauge size={16} /> {Math.round(trip.speed)} km/h ·{" "}
           {Math.max(0, trip.route.length - 1)} tramos restantes
         </p>
+        {trip.limit !== undefined && (
+          <p
+            className={
+              trip.speed > trip.limit + 1 ? "status-warn" : "status-ok"
+            }
+          >
+            Límite {trip.limit} km/h ·{" "}
+            {trip.speed > trip.limit + 1
+              ? "Exceso de velocidad"
+              : "Dentro del límite"}
+            {trip.profile !== undefined
+              ? " · " + driverNames[trip.profile]
+              : ""}
+          </p>
+        )}
         <small>Ruta resaltada en turquesa.</small>
       </div>
     </section>

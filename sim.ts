@@ -1,3 +1,11 @@
+import {
+  greenLight,
+  priorityRank,
+  physical,
+  posted,
+  urbanTiles,
+  safetyLedger,
+} from "./safety.ts";
 import { bend, section } from "./geometry.ts";
 import { consider, spacing, preferred, type Pass } from "./passing.ts";
 import { alternative, bonus } from "./challenges.ts";
@@ -13,16 +21,7 @@ import { arcMask, laneOK, pair } from "./mobility.ts";
 import { chooseCrossing, duration, type Crossing } from "./crossings.ts";
 import { settle } from "./economy.ts";
 import { cfg as c } from "./config.ts";
-import {
-  type Net,
-  type Edge,
-  walkable,
-  route,
-  side,
-  limit,
-  signal,
-  upkeep,
-} from "./roads.ts";
+import { type Net, type Edge, walkable, route, side, upkeep } from "./roads.ts";
 import { type World, rand } from "./world.ts";
 import {
   regional,
@@ -85,8 +84,11 @@ export type Car = {
   facilityVisit?: boolean;
   tollUntil?: number;
   tollKey?: string;
+  hardBrake?: number;
+  driveFactor?: number;
 };
 export class Sim {
+  urban = new Set<number>();
   panels: [number, Edge][] = [];
   revLinks: [number, Edge][] = [];
   equipment() {
@@ -126,9 +128,14 @@ export class Sim {
     public free: boolean,
     public state = initial(),
   ) {
+    this.urban = urbanTiles(w);
     this.equipment();
     this.maint = upkeep(net);
-    this.state.ops = { ...operations(), ...this.state.ops };
+    this.state.ops = {
+      ...operations(),
+      ...this.state.ops,
+      safety: { ...safetyLedger(), ...this.state.ops?.safety },
+    };
     this.state.region = { ...regional(), ...this.state.region };
     for (const a of this.state.ops.incidents)
       if (a.start <= this.state.time) this.blocked[pair(a.i, a.j)] = a.closed;
@@ -503,12 +510,15 @@ export class Sim {
       }
       if (a.x > 0.75 && a.p[a.k + 2] !== undefined) {
         let out = this.net[j].find((e) => e.to === a.p[a.k + 2])!;
-        if (signal(out, j, t, this.net, this.signalLoad))
+        const incoming = this.net[i].find((e) => e.to === j);
+        const rule =
+          (incoming?.approach ?? -1) >= 0 ? incoming!.approach : out.rule;
+        if (greenLight(this.net, i, j, out, t, this.signalLoad, incoming))
           priority.set(
             j,
             Math.min(
               priority.get(j) ?? 3,
-              out.type === 14 ? 0 : out.rule === 2 ? 2 : out.rule === 1 ? 3 : 1,
+              out.type === 14 ? 0 : priorityRank(rule),
             ),
           );
       }
@@ -642,7 +652,6 @@ export class Sim {
         const leaving = e.type === 6 && f?.type === 15;
         let top =
             Math.min(
-              e.limits[a.l] || Infinity,
               preferred(a, e),
               leaving ? f.speed + (1 - a.x) * 50 : Infinity,
             ) *
@@ -669,7 +678,7 @@ export class Sim {
           travel = curve.length(
             section(this.net, i, j).offset(a.visual ?? a.l),
           );
-          top = Math.min(top, limit(e, v, curve.angle) * wet);
+          top = Math.min(top, physical(e, v, curve.angle) * wet);
           if (row[z + 1])
             space = Math.min(
               space,
@@ -694,8 +703,11 @@ export class Sim {
             cap = 0;
           }
         } else if (f) {
+          const explicit = (e.approach ?? -1) >= 0;
+          const rule = explicit ? e.approach : f.rule;
+          const rank = priorityRank(rule);
           cap = Math.min(
-            limit(f, v, angle),
+            Math.min(angle ? physical(f, v, angle) : Infinity, preferred(a, f)),
             this.net[j].length > 2 && e.type !== 15 && !leaving && e.type !== 6
               ? 45
               : 150,
@@ -760,17 +772,15 @@ export class Sim {
 
           if (
             opposing.has(j + "-" + h) ||
-            (a.wait < 2 &&
-              (priority.get(j) ?? 3) <
-                (f.rule === 2 ? 2 : f.rule === 1 ? 3 : 1)) ||
+            ((explicit || a.wait < 2) && (priority.get(j) ?? 3) < rank) ||
             (evac.has(j) && !a.rescue && !a.arc && a.wait < 1) ||
             best < gapSize ||
             (load[h + "-" + j] && lane(h, j, -2).length > 0) ||
             (f.ring && conflict && a.arc === undefined) ||
             busy.has(j) ||
-            !signal(f, j, t, this.net, this.signalLoad) ||
-            (f.rule === 1 && a.wait < 0.7) ||
-            (f.rule === 2 && a.wait < 0.25)
+            !greenLight(this.net, i, j, f, t, this.signalLoad, e) ||
+            (rule === 1 && a.wait < 0.7) ||
+            (!explicit && rule === 2 && a.wait < 0.25)
           ) {
             cap = 0;
             space = Math.min(space, 1 - a.x);
@@ -818,12 +828,16 @@ export class Sim {
               row[z + 1].s ** 2 + 2 * c.braking[v] * Math.max(0, space) * 60,
             ),
           );
-        if (e.radar && v < 4) desired = Math.min(desired, e.speed * 0.92);
+        if (e.radar && v < 4)
+          desired = Math.min(desired, posted(e, a.l) * 0.97);
+        const beforeSpeed = a.s;
         a.s += Math.max(
           -c.braking[v] * dt,
           Math.min(c.acceleration[v] * dt, desired - a.s),
         );
         a.s = Math.min(top, a.s);
+        if (v < 4 && beforeSpeed - a.s > c.braking[v] * dt * 0.8)
+          a.hardBrake = Math.min(1.5, (a.hardBrake ?? 0) + 0.15);
         let move = Math.min(
           (a.s * dt * 6) / (3600 * c.km * travel),
           Math.max(0, space),

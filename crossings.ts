@@ -24,8 +24,8 @@ export function chooseCrossing(
       if (j < i || [6, 8, 9, 11, 12, 13].includes(e.type)) continue;
       const back = net[j]?.find((f) => f.to === i);
       if (!back) continue;
-      const marked = e.cross || e.overpass,
-        reverse = back.cross || back.overpass;
+      const marked = e.cross || e.raised || e.overpass,
+        reverse = back.cross || back.raised || back.overpass;
       if (
         !marked &&
         !reverse &&

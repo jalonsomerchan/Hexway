@@ -1,7 +1,7 @@
 import { cfg as c } from "./config.ts";
-import { type Net, type Edge, limit, side } from "./roads.ts";
+import { type Net, type Edge, side } from "./roads.ts";
 import { canPass, laneOK, key, pair } from "./mobility.ts";
-import { rand } from "./world.ts";
+import { targetSpeed } from "./safety.ts";
 import type { Car } from "./sim.ts";
 export type Pass = {
   leader: number;
@@ -12,11 +12,7 @@ export type Pass = {
 export const spacing = (a: Car, b: Car, weather: number) =>
   (c.lengths[a.v] + c.lengths[b.v]) / 2 +
   c.clearanceGap * c.weatherGap[weather];
-export const preferred = (a: Car, e: Edge) =>
-  Math.min(
-    limit(e, a.v) * (1 - c.variation * rand(a.id + 185)),
-    e.limits[Math.max(a.l, 0)] || Infinity,
-  );
+export const preferred = (a: Car, e: Edge) => targetSpeed(a, e);
 export function consider(
   a: Car,
   b: Car,
@@ -64,8 +60,14 @@ export function consider(
       reserved.has(token) ||
       stops.has(key(u, v)) ||
       stops.has(key(v, u)) ||
-      net[u].some((r) => r.rule || r.cross || r.ring) ||
-      net[v].some((r) => r.rule || r.cross || r.ring) ||
+      net[u].some(
+        (r) =>
+          r.rule || r.approach > 0 || r.cross || r.raised || r.school || r.ring,
+      ) ||
+      net[v].some(
+        (r) =>
+          r.rule || r.approach > 0 || r.cross || r.raised || r.school || r.ring,
+      ) ||
       !laneOK(f, Math.max(target, 0), a.v, w === undefined ? -1 : side(v, w)) ||
       !canPass(
         f,

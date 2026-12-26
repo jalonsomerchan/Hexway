@@ -1,3 +1,4 @@
+import { settleSafety } from "./safety.ts";
 import { cfg as c } from "./config.ts";
 import type { World } from "./world.ts";
 import type { initial } from "./sim.ts";
@@ -30,6 +31,7 @@ export function settle(s: Ledger, w: World, free: boolean, maint: number) {
     s.region.tier = Math.min(2, s.region.tier + 1);
   }
   if (s.time < s.week * c.week) return;
+  settleSafety(s, free);
   if (!free) {
     let gain = c.income + s.served.length * 50;
     s.cash += gain - maint;

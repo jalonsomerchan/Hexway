@@ -177,6 +177,11 @@ export function Advanced({
           </small>
           {ev.kind !== 2 && (
             <small>
+              {ev.cause ?? "Accidente"} · pérdida directa {ev.loss ?? 0} monedas
+            </small>
+          )}
+          {ev.kind !== 2 && (
+            <small>
               {ev.arrived.length
                 ? ev.arrived
                     .map((v) => ["Policía", "Ambulancia", "Grúa"][v - 6])

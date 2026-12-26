@@ -198,17 +198,17 @@ export function pavement(c: C, net: Net, keys: number[]) {
             c.rotate(p.angle + (reverse ? Math.PI : 0));
             c.scale(1 / 32, 1 / 32);
             const w = 32 * (reverse ? a.half : b.half);
-            if (f.bump || f.overpass) {
+            if (f.bump || f.raised || f.overpass) {
               c.fillStyle = f.overpass ? "#c8d6dd" : "#f3a544";
               c.fillRect(-1, -w, 3, w * 2);
             }
-            if (f.cross && !f.overpass) {
+            if ((f.cross || f.raised) && !f.overpass) {
               c.fillStyle = "#fff";
               for (let m = -w; m < w; m += 2) c.fillRect(-2, m, 4, 1);
             }
-            if (f.rule || f.radar) {
+            if (f.rule || f.approach > 0 || f.radar || f.school) {
               c.fillStyle = ["#243346", "#e94734", "#ffbd32", "#293345"][
-                f.rule
+                f.approach > 0 ? f.approach : f.rule
               ];
               c.beginPath();
               c.arc(0, w + 2, 2.4, 0, 7);
