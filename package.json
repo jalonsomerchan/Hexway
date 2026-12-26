@@ -24,7 +24,8 @@
     "road-classes-smoke": "node road-classes-smoke.mjs",
     "bigmap-bench": "node bigmap-bench.mjs",
     "bigmap-smoke": "node bigmap-smoke.mjs",
-    "giant-integration-smoke": "node giant-integration-smoke.mjs"
+    "giant-integration-smoke": "node giant-integration-smoke.mjs",
+    "test:pwa": "npm run build && node pwa-update.mjs"
   },
   "keywords": [],
   "author": "",

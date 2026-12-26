@@ -94,6 +94,7 @@ import {
 import { objective, score } from "./economy";
 import { initial } from "./sim";
 import { games, save, type Save } from "./save";
+import { registerPwa, hasPwaUpdate, subscribePwaUpdate } from "./pwa";
 const board = new Board(),
   fmt = (a: number) =>
     a.toLocaleString("es-ES", {
@@ -2306,5 +2307,20 @@ async function start() {
   demo();
   settings({});
   createRoot(document.getElementById("root")!).render(<App />);
+  let reloading = false;
+  function applyUpdate() {
+    // A paused simulation is still a live game. Only the home screen is
+    // safe: "Guardar y salir" returns there after the IndexedDB transaction
+    // completes; a failed write leaves the game open.
+    if (!hasPwaUpdate() || reloading || !get().home || get().modal) return;
+    reloading = true;
+    window.location.reload();
+  }
+  subscribePwaUpdate(() => {
+    if (!get().home) notify("Actualización lista · guarda y sal para aplicarla");
+    applyUpdate();
+  });
+  use.subscribe(applyUpdate);
+  registerPwa();
 }
 start();

@@ -95,3 +95,7 @@ El panel de Datos incluye las instalaciones, ingresos de peajes y comparación d
 ## Catálogo de carreteras simplificado
 
 Carreteras: Tierra (25), Cemento (45), Urbana (90), Secundaria (105), Nacional (180), Vía rápida (300), Autovía (400) y Autopista (550). Son costes base por hexágono en terreno llano; la longitud, el relieve y los puentes alteran el presupuesto. La construcción en tierra firme de caminos de tierra es inmediata; las demás tienen duración según clase, longitud, número de carriles y terreno, con límite de 300 segundos simulados por proyecto. Los puentes, túneles, elevadas, rotondas, rampas y vías peatonales/ciclistas se encuentran en Estructuras. Los diseños de enlaces están en Predefinidas. Autopista y autovía son 2+2 con acceso únicamente a través de enlaces; la autopista mejora capacidad, firme y seguridad, y admite peajes configurables, nunca obligatorios. Se conservan los ID y atributos de las vías antiguas de las partidas guardadas. Parámetros en config.ts, road-classes.ts y construction.ts.
+
+## Actualización automática de la PWA
+
+La aplicación comprueba el service worker al abrirse, recuperar foco o conexión y cada minuto visible, sin usar la caché HTTP del script del worker. Cuando hay una versión activa nueva, se recarga desde el menú principal. Si hay una partida abierta, espera a **Guardar y salir**, que confirma primero la escritura en IndexedDB; no recarga una simulación activa ni borra partidas o ajustes. La última versión instalada sigue disponible sin conexión.

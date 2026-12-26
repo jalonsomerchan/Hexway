@@ -5,6 +5,7 @@ export default {
   plugins: [
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: false,
       manifest: {
         name: "HexWay",
         short_name: "HexWay",
@@ -13,7 +14,12 @@ export default {
         display: "standalone",
         icons: [{ src: "/mark.svg", sizes: "any", type: "image/svg+xml" }],
       },
-      workbox: { globPatterns: ["**/*.{js,css,html,svg,woff2}"] },
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,svg,woff2}"],
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
+      },
     }),
   ],
 };
