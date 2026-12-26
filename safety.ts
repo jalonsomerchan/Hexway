@@ -1,4 +1,11 @@
 import { variableCap } from "./equipment.ts";
+import {
+  conventionalClass,
+  surfaceSlope,
+  extraWeatherSpeed,
+  directionalTraffic,
+  recentVolume,
+} from "./road-classes.ts";
 import { cfg as c } from "./config.ts";
 import { dist, layer, rand, type World } from "./world.ts";
 import { limit, side, signal, type Edge, type Net } from "./roads.ts";
@@ -36,27 +43,31 @@ export function physical(e: Edge, v: number, angle = 0) {
   return (
     Math.min(
       c.speed[e.type] * (motor ? 1.28 : 1),
-      ([5, 17, 18].includes(e.type) ? c.conventional[v] : c.max[v]) *
+      (conventionalClass(e.type) ? c.conventional[v] : c.max[v]) *
         (v === 0 ? 1.16 : v === 1 ? 1.08 : 1),
       e.bump || e.raised ? 20 : 150,
       e.cross && !e.overpass ? 35 : 150,
       e.parking ? 40 : 150,
     ) *
     c.curve[angle] *
-    (e.type === 12 ? 1 : c.slope[e.ground])
+    surfaceSlope(e)
   );
 }
 export function targetSpeed(a: Car, e: Edge, weather = 0, load = 0) {
   const legal = posted(e, a.l, weather, load);
-  if (a.v >= 4 || a.rescue) return Math.min(limit(e, a.v), legal);
+  const weatherFactor = extraWeatherSpeed(e.type, weather);
+  if (a.v >= 4 || a.rescue)
+    return Math.min(limit(e, a.v), legal) * weatherFactor;
   const preference = (a.driveFactor ??= (() => {
     const p = driver(a.id);
     return p === 2 ? 1.12 + rand(a.id + 19) * 0.17 : p === 1 ? 1 : 0.94;
   })());
-  if (e.radar) return Math.min(limit(e, a.v), legal * 0.97);
-  return Math.min(
-    preference > 1 ? physical(e, a.v) : limit(e, a.v),
-    legal * preference,
+  if (e.radar) return Math.min(limit(e, a.v), legal * 0.97) * weatherFactor;
+  return (
+    Math.min(
+      preference > 1 ? physical(e, a.v) : limit(e, a.v),
+      legal * preference,
+    ) * weatherFactor
   );
 }
 export function urbanTiles(w: World) {
@@ -128,7 +139,9 @@ export function riskFactor(
   gapRisk = 0,
   lane = 0,
   load = 0,
+  daily = 0,
 ) {
+  const traffic = directionalTraffic(e, load, daily);
   const excess = Math.max(0, speed - posted(e, lane, weather, load));
   const urbanRisk = urban ? Math.max(0, speed - 30) / 18 : 0;
   const junction = crossing
@@ -149,7 +162,9 @@ export function riskFactor(
       (e.radar ? 0.82 : 1) *
       (e.school ? 0.8 : 1) *
       (e.median ? 0.82 : 1) *
-      (e.guardrail ? 0.72 : 1),
+      (e.guardrail ? 0.72 : 1) *
+      traffic.base *
+      traffic.penalty,
   );
 }
 export function observations(m: Metric) {
@@ -159,6 +174,7 @@ export function observations(m: Metric) {
     mean: count ? m.speedTotal! / count : 0,
     excess: count ? (100 * m.violations!) / count : 0,
     risk: count ? m.riskTotal! / count : 0,
+    daily: recentVolume(m.flowRate),
   };
 }
 export function audit(
@@ -174,6 +190,8 @@ export function audit(
   const junction = (net[e.to]?.length ?? 0) > 2;
   const visibility = junctionVisibility(w, net, i, e.to, urban);
   const load = m?.lanes.reduce((sum, n) => sum + n, 0) ?? 0;
+  const daily = recentVolume(m?.flowRate);
+  const traffic = directionalTraffic(e, load, daily);
   const speed =
     m && observations(m).count
       ? observations(m).mean
@@ -190,6 +208,7 @@ export function audit(
     0,
     0,
     load,
+    daily,
   );
   const options: {
     label: string;
@@ -215,6 +234,7 @@ export function audit(
       0,
       0,
       load,
+      daily,
     );
     const saving = Math.max(0, Math.round((1 - after / before) * 100));
     if (saving > 0) options.push({ label, saving, cost, patch });
@@ -234,6 +254,7 @@ export function audit(
     visibility,
     options: options.sort((a, b) => b.saving - a.saving),
     risk: before,
+    traffic,
   };
 }
 export function settleSafety(

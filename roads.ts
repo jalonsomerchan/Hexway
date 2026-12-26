@@ -1,4 +1,11 @@
 import { equipmentDefaults, variableCap, guidanceFactor } from "./equipment.ts";
+import {
+  roadProfile,
+  conventionalClass,
+  surfaceSlope,
+  extraWeatherSpeed,
+  loadDelay,
+} from "./road-classes.ts";
 import { advanced, laneOK, key as roadKey, pair } from "./mobility.ts";
 import { cfg as c } from "./config.ts";
 import { type World, layer, near, dist, X, Y, Heap } from "./world.ts";
@@ -8,8 +15,10 @@ export const defaults = (type: number) => ({
   type,
   lanes: c.lanes[type],
   speed: c.speed[type],
-  mask: [8, 9, 10, 6, 15].includes(type)
-    ? ({ 8: 32, 9: 16, 10: 8, 6: 15, 15: 15 } as Record<number, number>)[type]
+  mask: [8, 9, 10, 6, 15, 23].includes(type)
+    ? (
+        { 8: 32, 9: 16, 10: 8, 6: 15, 15: 15, 23: 15 } as Record<number, number>
+      )[type]
     : [0, 16].includes(type)
       ? 63
       : 31,
@@ -20,10 +29,10 @@ export const defaults = (type: number) => ({
   school: false,
   green: 5,
   red: 5,
-  access: ![6, 17, 18].includes(type),
+  access: ![6, 17, 18, 23].includes(type),
   parking: type === 0,
   sidewalk: [0, 16].includes(type),
-  median: [4, 6, 18].includes(type),
+  median: [4, 6, 18, 23].includes(type),
   bump: false,
   radar: false,
   barrier: false,
@@ -121,7 +130,7 @@ export function build(w: World, net: Net, path: number[], type: number) {
       t = w.t[v],
       k = type === 6 || type === 15 ? type : kind(type, t);
     if ([11, 12, 13].includes(k)) special++;
-    time += (3600 * c.km) / (c.speed[k] * c.slope[t]);
+    time += (3600 * c.km) / (c.speed[k] * surfaceSlope({ type: k, ground: t }));
     put(i, j, k, cost(type, t), false);
     put(j, i, k, a === 1 && !net[u] ? cost(type, w.t[u]) : 0, true);
   }
@@ -130,7 +139,8 @@ export function build(w: World, net: Net, path: number[], type: number) {
 export function upkeep(net: Net) {
   let sum = 0;
   for (let edges of Object.values(net))
-    for (let e of edges) sum += e.paid * (e.ground === 6 ? 2 : 1);
+    for (let e of edges)
+      sum += e.paid * (e.ground === 6 ? 2 : 1) * roadProfile(e.type).upkeep;
   return Math.round(sum * c.maintenance);
 }
 export function side(i: number, j: number) {
@@ -142,13 +152,13 @@ export function limit(e: Edge, v: number, angle = 0) {
       e.speed,
       e.school ? 30 : Infinity,
       c.speed[e.type],
-      [5, 17, 18].includes(e.type) ? c.conventional[v] : c.max[v],
+      conventionalClass(e.type) ? c.conventional[v] : c.max[v],
       e.bump || e.raised ? 20 : 150,
       e.cross && !e.overpass ? 35 : 150,
       e.parking ? 40 : 150,
     ) *
     c.curve[angle] *
-    (e.type === 12 ? 1 : c.slope[e.ground])
+    surfaceSlope(e)
   );
 }
 export function walkable(e: Edge) {
@@ -224,11 +234,12 @@ export function route(
           ((3600 * c.km) /
             Math.min(
               posted,
-              limit(e, v, angle),
+              limit(e, v, angle) * extraWeatherSpeed(e.type, weather),
               variableCap(e, weather, load[roadKey(i, j)] || 0),
             )) *
             (v < 4 ? guidanceFactor(e, end) : 1) +
           (load[roadKey(i, j)] || 0) / (e.lanes - (blocked[pair(i, j)] || 0)) +
+          loadDelay(e, load[roadKey(i, j)] || 0) +
           (blocked[pair(i, j)] || 0 ? 8 : 0) +
           (e.type === 7 && i !== start && j !== end ? 5 : 0) +
           (e.type === 16 && v < 4 && i !== start && j !== end ? 1.5 : 0) +

@@ -1,3 +1,4 @@
+import { cityTraffic } from "./city-stats.ts";
 import { safetyLedger } from "./safety.ts";
 import { regional } from "./region.ts";
 import { cityDevelopment } from "./development.ts";
@@ -6,6 +7,7 @@ import { defaults } from "./roads.ts";
 import { operations } from "./operations.ts";
 import type { Save } from "./save.ts";
 export function migrate(s: Save): Save {
+  s.state.cityTraffic ??= cityTraffic(s.state.time);
   const oldRegion: Partial<ReturnType<typeof regional>> | undefined =
     s.state.region;
   s.state.region = {
@@ -26,6 +28,8 @@ export function migrate(s: Save): Save {
       m.speedTotal ??= 0;
       m.violations ??= 0;
       m.riskTotal ??= 0;
+      m.flowRate ??= 0;
+      m.flowTick ??= 0;
     }
     for (const edges of Object.values(s.net))
       for (const e of edges) {

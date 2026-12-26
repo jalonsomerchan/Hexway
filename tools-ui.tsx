@@ -220,7 +220,16 @@ const choices = [
   ["Libre", "STOP", "Ceda", "Semáforo"],
   ["Prohibir", "Permitir"],
   ["Ahora", "Medianoche"],
-  ["Urbana", "Avenida", "Convencional"],
+  [
+    "Urbana",
+    "Avenida",
+    "Convencional",
+    "Secundaria",
+    "Tierra",
+    "Cemento",
+    "Nacional",
+    "Vía rápida",
+  ],
 ];
 export function Batch({
   net,

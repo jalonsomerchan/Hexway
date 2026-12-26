@@ -1,3 +1,4 @@
+import { activeCityTraffic } from "./city-stats.ts";
 import { driver, posted } from "./safety.ts";
 import { accessibility } from "./mobility.ts";
 import { command } from "./operations.ts";
@@ -19,6 +20,10 @@ function send(save = false, exit = false) {
   postMessage({
     s: {
       ...s,
+      cityTraffic: {
+        since: s.cityTraffic.since,
+        sites: refresh ? s.cityTraffic.sites : null,
+      },
       ops: { ...s.ops, stats: refresh ? s.ops.stats : null },
       region: {
         ...s.region,
@@ -28,6 +33,7 @@ function send(save = false, exit = false) {
     },
     exit,
     lost,
+    cityActive: refresh ? activeCityTraffic(cars, s.time) : null,
     net: save ? sim.net : null,
     cities: sim.w.cities,
     trip:

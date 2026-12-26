@@ -158,7 +158,7 @@ export function editBatch(
       let cost = 0;
       if (field === 0) n.speed = value;
       if (field === 1) {
-        if (![3, 5, 6, 17, 18].includes(e.type) || e.rev)
+        if (![3, 5, 6, 17, 18, 19, 21, 22, 23].includes(e.type) || e.rev)
           error =
             "Selecciona avenidas, convencionales o autovías sin reversible.";
         n.passing = !!value;
@@ -171,7 +171,12 @@ export function editBatch(
         cost = Math.max(0, value - e.lanes) * cfg.extra;
       }
       if (field === 3) {
-        if (![0, 1, 2, 3, 4, 5, 7, 16, 17, 18].includes(e.type) || e.rev)
+        if (
+          ![0, 1, 2, 3, 4, 5, 7, 16, 17, 18, 19, 20, 21, 22, 23].includes(
+            e.type,
+          ) ||
+          e.rev
+        )
           error = "El tipo de vía no admite esta modificación de sentido.";
         n.lanes =
           value === 0 || value === (reversed ? 2 : 1) ? e.lanes || 1 : 0;
@@ -199,9 +204,11 @@ export function editBatch(
         continue;
       }
       if (field === 8) {
-        const type = [2, 3, 5][value];
+        const type = [2, 3, 5, 19, 20, 21, 22, 23][value];
         if (
-          ![0, 2, 3, 4, 5, 7, 16, 17, 18].includes(e.type) ||
+          ![0, 2, 3, 4, 5, 7, 16, 17, 18, 19, 20, 21, 22, 23].includes(
+            e.type,
+          ) ||
           e.rev ||
           !e.lanes
         )
@@ -222,10 +229,15 @@ export function editBatch(
           }
           n.type = type;
           cost = Math.ceil((cfg.price[type] * cfg.factor[e.ground]) / 2);
-          if (type === 3 && e.lanes < 2) {
+          if (type === 20) {
+            n.lanes = 1;
+            n.climb = false;
+            n.passing = false;
+          } else if ([3, 23].includes(type) && e.lanes < 2) {
             n.lanes = 2;
             cost += cfg.extra;
           }
+          if (![3, 5, 17, 19, 22].includes(type)) n.climb = false;
         }
       }
       n.paid += cost;

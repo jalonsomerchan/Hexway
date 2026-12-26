@@ -31,6 +31,7 @@ import {
 } from "./mobility.ts";
 import { chooseCrossing, duration, type Crossing } from "./crossings.ts";
 import { settle } from "./economy.ts";
+import { cityTraffic, recordCityTraffic } from "./city-stats.ts";
 import {
   cityDevelopment,
   siteTrip,
@@ -50,6 +51,7 @@ import {
 export function initial() {
   return {
     ops: operations(),
+    cityTraffic: cityTraffic(),
     region: regional(),
     goal: 0,
     people: 0,
@@ -146,6 +148,7 @@ export class Sim {
     public free: boolean,
     public state = initial(),
   ) {
+    this.state.cityTraffic ??= cityTraffic(this.state.time);
     this.urban = urbanTiles(w);
     this.equipment();
     this.maint = upkeep(net);
@@ -317,7 +320,16 @@ export class Sim {
           s.ops.weather,
         );
       if (!p.length || (!edge && p.length === 1)) {
-        if (!a.rescue) this.miss(a.origin);
+        if (!a.rescue) {
+          this.miss(a.origin);
+          if (a.born >= s.cityTraffic.since)
+            recordCityTraffic(
+              s.cityTraffic,
+              a.origin ?? a.p[0],
+              a.v,
+              "cancelled",
+            );
+        }
         return false;
       }
       if (edge) {
@@ -411,7 +423,10 @@ export class Sim {
     }
     let p = this.path(origin, destination, v);
     if (p.length < 2) {
-      if (facility) return;
+      if (facility) {
+        recordCityTraffic(s.cityTraffic, origin, v, "refused");
+        return;
+      }
       if (v === 5) {
         const cross = chooseCrossing(this.net, this.w, a.i, id, s.time);
         if (
@@ -439,7 +454,8 @@ export class Sim {
           }
         }
       }
-      this.miss(a.i);
+      recordCityTraffic(s.cityTraffic, origin, v, "refused");
+      this.miss(origin);
       return;
     }
     let edge = this.net[p[0]].find((e) => e.to === p[1])!,
@@ -452,7 +468,8 @@ export class Sim {
                 laneOK(edge, m, v, p.length > 2 ? side(p[1], p[2]) : -1),
             ) ?? 0);
     if (closed.has(pair(p[0], p[1]))) {
-      this.miss(p[0]);
+      recordCityTraffic(s.cityTraffic, origin, v, "refused");
+      this.miss(origin);
       return;
     }
     if (
@@ -468,9 +485,11 @@ export class Sim {
                 c.clearanceGap * c.weatherGap[s.ops.weather],
         )
     ) {
-      this.miss(a.i);
+      recordCityTraffic(s.cityTraffic, origin, v, "refused");
+      this.miss(origin);
       return;
     }
+    recordCityTraffic(s.cityTraffic, origin, v, "started");
     s.cars.push({
       id,
       origin: p[0],
@@ -1000,7 +1019,7 @@ export class Sim {
               s.earned += fee;
             }
           }
-          if (v !== 5) record(s.ops, a, t);
+          if (v !== 5) record(s.ops, a, t, e);
           if (e.type === 15) a.usedRamp = true;
           if (e.zone !== 63) a.usedZone = true;
           if (f) {
@@ -1038,6 +1057,10 @@ export class Sim {
             }
             const flow = (a.origin ?? p[0]) + "-" + j;
             s.region.flows[flow] = (s.region.flows[flow] ?? 0) + 1;
+            if (a.born >= s.cityTraffic.since) {
+              recordCityTraffic(s.cityTraffic, a.origin ?? p[0], v, "finished");
+              recordCityTraffic(s.cityTraffic, j, v, "arrived");
+            }
             recordRegionalTrip(
               this,
               a.origin ?? p[0],

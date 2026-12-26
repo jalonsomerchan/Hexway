@@ -44,7 +44,7 @@ export function installAux(
 }
 export function climbEligible(e: Edge) {
   return (
-    [3, 5, 17].includes(e.type) &&
+    [3, 5, 17, 19, 22].includes(e.type) &&
     [2, 3].includes(e.ground) &&
     e.lanes > 0 &&
     e.lanes <= 2 &&

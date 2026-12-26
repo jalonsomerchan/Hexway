@@ -1,3 +1,4 @@
+import { roadProfile, roadSafetyGrade } from "./road-classes";
 import { useEffect, useRef, useState } from "react";
 import { equip, equipmentCosts, type EquipmentPatch } from "./equipment";
 import "./equipment.css";
@@ -248,6 +249,47 @@ export function RoadSafety({
         {m?.accidents ?? 0} accidentes registrados · {stat?.count ?? 0} muestras
         de vehículos · Visibilidad {Math.round(review.visibility * 100)}%
       </small>
+      {motor && (
+        <>
+          <small>
+            Seguridad nominal: <b>{roadSafetyGrade(e.type)}</b> ·{" "}
+            {roadProfile(e.type).description}
+          </small>
+          <div className="quick-metrics">
+            <span>
+              <small>Capacidad por sentido</small>
+              <b>{review.traffic.capacity} veh/día</b>
+            </span>
+            <span>
+              <small>Ritmo reciente</small>
+              <b>
+                {m?.speedSamples
+                  ? Math.round(review.traffic.daily) + " veh/día"
+                  : "—"}
+              </b>
+            </span>
+            <span>
+              <small>Saturación</small>
+              <b>
+                {m?.speedSamples
+                  ? Math.round(review.traffic.ratio * 100) + "%"
+                  : "—"}
+              </b>
+            </span>
+          </div>
+          {review.traffic.penalty > 1.1 && (
+            <small className="warning" role="status">
+              Tráfico por encima de la capacidad: el riesgo por vehículo se
+              multiplica por {review.traffic.penalty.toFixed(1)}. Mejorar la vía
+              o crear una alternativa puede reducir accidentes.
+            </small>
+          )}
+          <small>
+            Capacidad y riesgo: valores del juego. Ritmo extrapolado de los
+            pasos recientes; la saturación también incorpora ocupación y colas.
+          </small>
+        </>
+      )}
       {local && (
         <>
           <label>

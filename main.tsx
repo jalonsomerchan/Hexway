@@ -1,3 +1,6 @@
+import { CityModal, CityDirectory } from "./city-modal";
+import type { CityActive } from "./city-stats";
+import { roadProfile, roadSafetyGrade, ruralSurface } from "./road-classes";
 import { constructionPlan, workNotices } from "./construction";
 import {
   BuildBubble,
@@ -103,6 +106,8 @@ const use = create(() => ({
     scenario: 0,
     trip: null as Trip | null,
     modal: "",
+    selectedCity: -1,
+    cityActive: { time: 0, sites: {} } as CityActive,
     tool: 0,
     touchInput: window.matchMedia("(pointer: coarse)").matches,
     seed: 0,
@@ -191,6 +196,11 @@ function modal(m = "") {
   set({ modal: m });
   worker?.postMessage({ speed: m && !get().home ? 0 : get().speed });
 }
+function openCity(i: number) {
+  if (get().home || !board.w.cities.some((c) => c.i === i)) return;
+  set({ selectedCity: i });
+  modal("city");
+}
 function run(
   w: ReturnType<typeof generate>,
   net: Net,
@@ -229,6 +239,8 @@ function run(
   set({
     home,
     modal: "",
+    selectedCity: -1,
+    cityActive: { time: game.state.time, sites: {} },
     mode: 0,
     state: game.state,
     demand: game.demand,
@@ -242,6 +254,8 @@ function run(
     type: "module",
   });
   let latestFlows = game.state.region.flows;
+  let latestCitySites = game.state.cityTraffic.sites;
+  let latestActive: CityActive = { time: game.state.time, sites: {} };
   let stamp = 0,
     leaving = false,
     alert = 0;
@@ -249,6 +263,9 @@ function run(
     d.s.ops.stats ??= board.ops.stats;
     if (d.s.region.flows) latestFlows = d.s.region.flows;
     d.s.region.flows = latestFlows;
+    if (d.s.cityTraffic.sites) latestCitySites = d.s.cityTraffic.sites;
+    d.s.cityTraffic.sites = latestCitySites;
+    if (d.cityActive) latestActive = d.cityActive;
     board.ops = d.s.ops;
     board.facilities = d.s.region.facilities;
     board.refreshCities(d.cities);
@@ -321,7 +338,7 @@ function run(
       if (d.s.region.scenarioWon && !get().state.region.scenarioWon)
         notify("Escenario completado · +2.000");
       w.cities = d.cities;
-      set({ state: d.s, trip: d.trip ?? null });
+      set({ state: d.s, trip: d.trip ?? null, cityActive: latestActive });
       if (d.s.bad >= cfg.grace) set({ modal: "lost", speed: 0 });
     }
     if (d.save) {
@@ -622,6 +639,19 @@ function controls() {
         release(e);
         return;
       }
+      // Explicit road tools retain their click/drag behavior. In map,
+      // inspection and regional-data modes, city name labels open statistics.
+      const cityLabel = [0, 4, 5].includes(get().tool)
+        ? board.cityLabelAt(e.clientX, e.clientY)
+        : -1;
+      if (
+        cityLabel >= 0 &&
+        cityLabel === board.cityLabelAt(down.clientX, down.clientY)
+      ) {
+        openCity(cityLabel);
+        release(e);
+        return;
+      }
       if (get().tool === 1) {
         select(
           e.pointerType === "mouse" ? last : board.point(e.clientX, e.clientY),
@@ -776,6 +806,21 @@ function Dialog() {
         .catch(() => notify("Error de lectura"));
   }, [m]);
   if (!m) return null;
+  if (m === "city")
+    return (
+      <CityModal
+        city={get().selectedCity}
+        w={board.w}
+        net={board.net}
+        s={get().state}
+        live={get().cityActive}
+        close={() => modal()}
+        focus={(i) => {
+          focus(i);
+          modal();
+        }}
+      />
+    );
   let config = m === "settings",
     load = m === "load",
     lost = m === "lost";
@@ -956,7 +1001,7 @@ function Roads() {
     [2, 2],
   ];
   const [outbound, inbound] = profiles[profile];
-  if (road === 5 && profile && path.length > 1) {
+  if ([5, 19, 22].includes(road) && profile && path.length > 1) {
     const plan = updatePair(
       b.next,
       path.slice(1).map((j, k) => [path[k], j]),
@@ -978,7 +1023,7 @@ function Roads() {
       <section className="roads">
         <header>
           {names[road]}
-          {road === 5 && (
+          {[5, 19, 22].includes(road) && (
             <button
               title="Cambiar carriles por sentido"
               className="profile"
@@ -999,13 +1044,13 @@ function Roads() {
           >
             Enlaces de autovía
           </button>
-          {["Red", "Urbana", "Obras"].map((l, k) => (
+          {["Red", "Urbana", "Obras", "Rurales"].map((l, k) => (
             <button
               key={k}
               className={category === k ? "chosen" : ""}
               onClick={() => {
                 group(k);
-                set({ road: [5, 0, 11][k], path: [] });
+                set({ road: [5, 0, 11, 19][k], path: [] });
               }}
             >
               {l}
@@ -1019,10 +1064,12 @@ function Roads() {
           {names.map(
             (l, i) =>
               (category === 0
-                ? [5, 3, 6, 14, 15, 17, 18]
+                ? [5, 22, 23, 3, 6, 14, 15, 17, 18]
                 : category === 1
                   ? [0, 1, 2, 4, 7, 8, 9, 10, 16]
-                  : [11, 12, 13, 14, 15]
+                  : category === 2
+                    ? [11, 12, 13, 14, 15]
+                    : [19, 20, 21, 5, 7]
               ).includes(i) && (
                 <button
                   key={l}
@@ -1051,18 +1098,25 @@ function Roads() {
                       <path
                         d="M0 22Q29 22 33 14T66 6"
                         stroke={
-                          i === 9 ? "#0c9d6c" : i === 8 ? "#dca574" : "#44586b"
+                          ruralSurface(i) ??
+                          (i === 9
+                            ? "#0c9d6c"
+                            : i === 8
+                              ? "#dca574"
+                              : "#44586b")
                         }
                         strokeWidth={8 + 3 * cfg.lanes[i]}
                         fill="none"
                       />
-                      <path
-                        d="M0 22Q29 22 33 14T66 6"
-                        stroke="#fff"
-                        strokeWidth="1.5"
-                        strokeDasharray="5 4"
-                        fill="none"
-                      />
+                      {i !== 20 && (
+                        <path
+                          d="M0 22Q29 22 33 14T66 6"
+                          stroke="#fff"
+                          strokeWidth="1.5"
+                          strokeDasharray="5 4"
+                          fill="none"
+                        />
+                      )}
                     </svg>
                   )}
                   {l}
@@ -1073,6 +1127,14 @@ function Roads() {
               ),
           )}
         </div>
+        {![8, 9, 14].includes(road) && (
+          <small>
+            {cfg.speed[road]} km/h · Seguridad{" "}
+            {roadSafetyGrade(road).toLowerCase()} con poco tráfico · Capacidad{" "}
+            {roadProfile(road).daily} veh/día por carril.
+            {[17, 18, 23].includes(road) && " · Conecta accesos locales"}
+          </small>
+        )}
         {!free && state.region.tier < 2 && (
           <small>
             Desbloqueos:{" "}
@@ -1272,6 +1334,11 @@ function Inspector() {
           s={get().state}
           focus={focus}
         />
+      )}
+      {town && (
+        <button className="destination" onClick={() => openCity(town.i)}>
+          Ver estadísticas de {town.name} <ChartColumn size={16} />
+        </button>
       )}
       {town && (
         <p>
@@ -1490,7 +1557,15 @@ function Inspector() {
                 type="range"
                 disabled={!j && (e.type === 6 || e.rev)}
                 min={j ? 5 : e.type === 5 ? 1 : 0}
-                max={j ? 130 : [5, 6, 17, 18].includes(e.type) ? 2 : 4}
+                max={
+                  j
+                    ? 130
+                    : e.type === 20
+                      ? 1
+                      : [5, 6, 17, 18, 19, 21, 22, 23].includes(e.type)
+                        ? 2
+                        : 4
+                }
                 step={j ? 5 : 1}
                 value={e[k]}
                 onChange={(a) => patch({ [k]: +a.target.value })}
@@ -2016,6 +2091,7 @@ function Game() {
               <X />
             </button>
           </header>
+          <CityDirectory w={w} open={openCity} />
           <SafetyStats o={s.ops} free={free} />
           <RegionStats
             s={s}

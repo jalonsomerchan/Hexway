@@ -267,7 +267,7 @@ export function Advanced({
             onChange={() => batch(!whole)}
           />
         </label>
-        {[3, 5, 17, 18].includes(e.type) && (
+        {[3, 5, 17, 18, 19, 21, 22, 23].includes(e.type) && (
           <div className="row">
             {[
               [1, 1],
@@ -291,7 +291,7 @@ export function Advanced({
             ))}
           </div>
         )}
-        {[3, 5, 6, 17, 18].includes(e.type) && (
+        {[3, 5, 6, 17, 18, 19, 21, 22, 23].includes(e.type) && (
           <div className="row">
             <button
               className={color(!e.passing)}

@@ -1,3 +1,4 @@
+import { ruralSurface } from "./road-classes.ts";
 import { pivot, bend, section, shift, mix, type Pose } from "./geometry.ts";
 import { layer } from "./world.ts";
 import type { Net, Edge } from "./roads.ts";
@@ -76,7 +77,7 @@ export function pavement(c: C, net: Net, keys: number[]) {
               ? "#299779"
               : e.type === 8
                 ? "#dca574"
-                : "#505e70";
+                : (ruralSurface(e.type) ?? "#505e70");
         for (const [k, extra, color] of [
           [0, 0.053, bridge ? "#384f60" : "#738272"],
           [1, 0.033, bridge ? "#fff5d5" : "#e9e7d8"],
@@ -121,7 +122,7 @@ export function pavement(c: C, net: Net, keys: number[]) {
             c.stroke();
             c.setLineDash([]);
           };
-          if (e.type !== 8 && e.type !== 9) {
+          if (e.type !== 8 && e.type !== 9 && e.type !== 20) {
             if (e.sidewalk || e.barrier || e.guardrail)
               mark(
                 a.half + 0.018,

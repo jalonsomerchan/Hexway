@@ -1,3 +1,9 @@
+import {
+  roadProfile,
+  directionalTraffic,
+  recentVolume,
+  volumeSmoothing,
+} from "./road-classes.ts";
 import { activeClosures } from "./construction.ts";
 import { refreshFacilities } from "./region.ts";
 import { alternative } from "./challenges.ts";
@@ -42,6 +48,8 @@ export type Metric = {
   speedTotal?: number;
   violations?: number;
   riskTotal?: number;
+  flowRate?: number; // EMA of motor-vehicle passages per simulated second
+  flowTick?: number;
 };
 export type Command = {
   action: string;
@@ -90,6 +98,8 @@ export function metric(op: Ops, i: number, j: number, t: number) {
     speedTotal: 0,
     violations: 0,
     riskTotal: 0,
+    flowRate: 0,
+    flowTick: 0,
   });
   if (m.day !== day) {
     m.history.push(m.flow);
@@ -262,14 +272,17 @@ export function reversible(
   } else d.until = 0;
   return !d.until && d.owner === i;
 }
-export function record(o: Ops, a: Car, t: number) {
+export function record(o: Ops, a: Car, t: number, edge?: Edge) {
   const i = a.p[a.k],
     j = a.p[a.k + 1],
     m = metric(o, i, j, t);
   m.flow++;
+  if (a.v < 4 && !a.rescue) m.flowTick = (m.flowTick ?? 0) + 1;
   m.wear = Math.min(
     100,
-    m.wear + (a.v === 2 || a.v === 3 ? c.wearHeavy : c.wearCar),
+    m.wear +
+      (a.v === 2 || a.v === 3 ? c.wearHeavy : c.wearCar) *
+        (edge ? roadProfile(edge.type).wear : 1),
   );
 }
 export function tick(sim: Sim) {
@@ -355,14 +368,19 @@ export function sample(sim: Sim) {
     o.panels[key(i, e.to)] = panelAlert(sim.net, i, e, sim.load, sim.blocked);
   for (const [k, m] of Object.entries(o.stats)) {
     const [i, j] = k.split("-").map(Number);
-    if (!sim.net[i]?.some((e) => e.to === j)) {
+    const edge = sim.net[i]?.find((e) => e.to === j);
+    if (!edge) {
       delete o.stats[k];
       continue;
     }
     metric(o, i, j, t);
     m.sum = m.queue = 0;
     m.lanes = [];
-    m.wear = Math.min(100, m.wear + c.wearTime);
+    m.flowRate =
+      (m.flowRate ?? 0) * (1 - volumeSmoothing) +
+      (m.flowTick ?? 0) * volumeSmoothing;
+    m.flowTick = 0;
+    m.wear = Math.min(100, m.wear + c.wearTime * roadProfile(edge.type).wear);
     if (m.wear > worst) {
       worst = m.wear;
       repair = [i, j];
@@ -438,6 +456,7 @@ export function sample(sim: Sim) {
         gapRisk + brakingRisk,
         a.l,
         sim.load[key(i, j)] || 0,
+        recentVolume(m.flowRate),
       );
       m.speedSamples = (m.speedSamples ?? 0) + 1;
       m.speedTotal = (m.speedTotal ?? 0) + a.s;
@@ -449,15 +468,21 @@ export function sample(sim: Sim) {
         const cause =
           a.s > posted(e, a.l, o.weather, sim.load[key(i, j)] || 0) + 3
             ? "Exceso de velocidad"
-            : junction && rule !== 1 && rule !== 3
-              ? "Cruce y visibilidad"
-              : urban && a.s > 40
-                ? "Velocidad urbana"
-                : o.weather
-                  ? "Meteorología y frenado"
-                  : gapRisk + brakingRisk > 0.3
-                    ? "Distancia de seguridad y frenado"
-                    : "Riesgo vial";
+            : directionalTraffic(
+                  e,
+                  sim.load[key(i, j)] || 0,
+                  recentVolume(m.flowRate),
+                ).ratio > 1.15
+              ? "Saturación de una vía de baja capacidad"
+              : junction && rule !== 1 && rule !== 3
+                ? "Cruce y visibilidad"
+                : urban && a.s > 40
+                  ? "Velocidad urbana"
+                  : o.weather
+                    ? "Meteorología y frenado"
+                    : gapRisk + brakingRisk > 0.3
+                      ? "Distancia de seguridad y frenado"
+                      : "Riesgo vial";
         totalRisk += risk;
         if (!candidate || rand(a.id + Math.floor(t) * 137) < risk / totalRisk)
           candidate = { car: a, risk, cause };

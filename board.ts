@@ -35,6 +35,28 @@ export class Board {
     }
     return found;
   }
+  // The text labels are offset from the city center, so route-building clicks on
+  // the city tile itself keep working. Use the visible label's own bounds.
+  cityLabelAt(x: number, y: number) {
+    for (let k = this.labels.children.length - 1; k >= 0; k--) {
+      const label = this.labels.children[k];
+      const city = this.w.cities[k];
+      if (
+        !city ||
+        !label.visible ||
+        !label.renderable ||
+        Math.abs(x - label.x) > 180 ||
+        Math.abs(y - label.y) > 45
+      )
+        continue;
+      const b = label.getLocalBounds();
+      const xx = (x - label.x) / label.scale.x;
+      const yy = (y - label.y) / label.scale.y;
+      if (xx >= b.x && xx <= b.x + b.width && yy >= b.y && yy <= b.y + b.height)
+        return city.i;
+    }
+    return -1;
+  }
   refreshCities(cities: World["cities"]) {
     if (cities.some((a, k) => a.pop !== this.w.cities[k]?.pop)) {
       this.w.cities = cities;

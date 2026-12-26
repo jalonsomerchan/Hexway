@@ -40,7 +40,11 @@ export function normalize(e: Edge) {
     });
   if (e.type === 5) e.lanes = Math.max(1, Math.min(2, e.lanes));
   if (e.type === 15) e.mask &= 15;
-  if (e.climb && (e.lanes !== 2 || ![3, 5, 17].includes(e.type) || e.rev))
+  if (e.type === 20) e.lanes = Math.max(0, Math.min(1, e.lanes));
+  if (
+    e.climb &&
+    (e.lanes !== 2 || ![3, 5, 17, 19, 22].includes(e.type) || e.rev)
+  )
     e.climb = false;
   if (e.ring !== 2) e.turbo = false;
   return e;
@@ -87,18 +91,22 @@ export function problem(net: Net) {
         (a) =>
           a.climb &&
           (a.lanes !== 2 ||
-            ![3, 5, 17].includes(a.type) ||
+            ![3, 5, 17, 19, 22].includes(a.type) ||
             a.rev ||
             a.exclusive >= 0 ||
             a.turn),
       )
     )
       return "El carril de lentos requiere dos carriles compatibles en el mismo sentido.";
+    if (es.some((a) => a.type === 20 && (a.lanes > 1 || a.lanes < 0)))
+      return "Los caminos de tierra admiten un único carril por sentido.";
     if (es.some((a) => a.turbo && a.ring !== 2))
       return "Una glorieta turbo requiere dos carriles.";
     if (
       es.some(
-        (a) => [5, 17, 18].includes(a.type) && (a.lanes < 0 || a.lanes > 2),
+        (a) =>
+          [5, 17, 18, 19, 21, 22, 23].includes(a.type) &&
+          (a.lanes < 0 || a.lanes > 2),
       )
     )
       return "La convencional admite uno o dos carriles por sentido.";
@@ -145,7 +153,10 @@ export function canPass(
     arms <= 2 &&
     !occupied &&
     (e.lanes > 1 ||
-      (!oncoming && !e.median && !e.barrier && [5, 17].includes(e.type)))
+      (!oncoming &&
+        !e.median &&
+        !e.barrier &&
+        [5, 17, 19, 22].includes(e.type)))
   );
 }
 export function segment(net: Net, i: number, j: number) {

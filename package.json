@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs",
+    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "tsc --noEmit --noUnusedLocals",
@@ -19,7 +19,9 @@
     "equipment-smoke": "node equipment-smoke.mjs",
     "works-smoke": "node works-smoke.mjs",
     "development-smoke": "node development-smoke.mjs",
-    "road-options-smoke": "node road-options-smoke.mjs"
+    "road-options-smoke": "node road-options-smoke.mjs",
+    "city-modal-smoke": "node city-modal-smoke.mjs",
+    "road-classes-smoke": "node road-classes-smoke.mjs"
   },
   "keywords": [],
   "author": "",
