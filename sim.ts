@@ -1,0 +1,789 @@
+import { bend, section } from "./geometry.ts";
+import { consider, spacing, preferred, type Pass } from "./passing.ts";
+import { alternative, bonus } from "./challenges.ts";
+import {
+  operations,
+  tick,
+  sample,
+  record,
+  respond,
+  reversible,
+} from "./operations.ts";
+import { arcMask, laneOK, pair } from "./mobility.ts";
+import { chooseCrossing, duration, type Crossing } from "./crossings.ts";
+import { settle } from "./economy.ts";
+import { cfg as c } from "./config.ts";
+import {
+  type Net,
+  type Edge,
+  walkable,
+  route,
+  side,
+  limit,
+  signal,
+  upkeep,
+} from "./roads.ts";
+import { type World, rand } from "./world.ts";
+export function initial() {
+  return {
+    ops: operations(),
+    goal: 0,
+    people: 0,
+    fast: 0,
+    delay: 0,
+    moving: 0,
+    unmet: {} as Record<number, number>,
+    time: 0,
+    cash: c.budget,
+    week: 1,
+    done: 0,
+    miss: 0,
+    weekly: 0,
+    failed: 0,
+    spent: 0,
+    earned: 0,
+    bad: 0,
+    wins: 0,
+    target: 10,
+    seconds: 0,
+    seq: 0,
+    due: 0,
+    served: [] as number[],
+    crossings: [] as Crossing[],
+    cars: [] as Car[],
+  };
+}
+export type Car = {
+  id: number;
+  p: number[];
+  k: number;
+  x: number;
+  s: number;
+  v: number;
+  l: number;
+  wait: number;
+  born: number;
+  origin?: number;
+  delay?: number;
+  rescue?: number;
+  visual?: number;
+  passing?: Pass;
+  cooldown?: number;
+  exitLane?: number;
+  arc?: number;
+  inner?: number;
+  usedRamp?: boolean;
+  usedZone?: boolean;
+};
+export class Sim {
+  panels: [number, Edge][] = [];
+  revLinks: [number, Edge][] = [];
+  equipment() {
+    this.panels = [];
+    this.revLinks = [];
+    for (const k in this.net)
+      for (const e of this.net[k]) {
+        if (e.panel) this.panels.push([+k, e]);
+        if (e.rev && +k < e.to) this.revLinks.push([+k, e]);
+      }
+  }
+  blocked: Record<string, number> = {};
+  divert(i: number, j: number) {
+    const affected = (p: number[], k = 0) =>
+      p.some(
+        (a, n) =>
+          n >= k &&
+          ((a === i && p[n + 1] === j) || (a === j && p[n + 1] === i)),
+      );
+    for (const [k, p] of this.cache) if (affected(p)) this.cache.delete(k);
+    for (const a of this.state.cars) {
+      if (!affected(a.p, a.k) || a.v === 5) continue;
+      const n = a.x > 0 ? a.k + 1 : a.k;
+      if (n >= a.p.length - 1) continue;
+      const r = this.path(a.p[n], a.p.at(-1)!, a.v, a.p[n - 1] ?? -1);
+      if (r.length) a.p = [...a.p.slice(0, n), ...r];
+    }
+  }
+  cache = new Map<string, number[]>();
+  load: Record<string, number> = {};
+  density: Record<number, number[]> = {};
+  maint = 0;
+  constructor(
+    public w: World,
+    public net: Net,
+    public free: boolean,
+    public state = initial(),
+  ) {
+    this.equipment();
+    this.maint = upkeep(net);
+    this.state.ops = { ...operations(), ...this.state.ops };
+    for (const a of this.state.ops.incidents)
+      if (a.start <= this.state.time) this.blocked[pair(a.i, a.j)] = a.closed;
+    this.state.crossings ??= [];
+    this.state.cars = this.state.cars.filter((a) => {
+      if (a.v !== 5) return true;
+      a.l = -1;
+      return a.p
+        .slice(a.k, -1)
+        .every((i, m) =>
+          net[i]?.some((e) => e.to === a.p[a.k + m + 1] && walkable(e)),
+        );
+    });
+  }
+  path(a: number, b: number, v: number, from = -1) {
+    let key = [a, b, v, from].join();
+    if (!this.cache.has(key)) {
+      if (this.cache.size >= c.cache) this.cache.clear();
+      this.cache.set(
+        key,
+        route(this.net, a, b, v, this.load, from, this.blocked),
+      );
+    }
+    return this.cache.get(key)!;
+  }
+  miss(i?: number) {
+    if (i !== undefined) this.state.unmet[i] = (this.state.unmet[i] || 0) + 1;
+    this.state.miss++;
+    this.state.failed++;
+  }
+  edit(net: Net, price: number, changed?: number[]) {
+    let s = this.state;
+    if (
+      !this.free &&
+      changed &&
+      !s.ops.goals.alternative &&
+      alternative(net, this.w, changed) &&
+      !alternative(this.net, this.w, changed)
+    )
+      s.ops.goals.alternative = true;
+    this.net = net;
+    const touched = new Set(changed);
+    s.crossings = s.crossings.filter(
+      (q) =>
+        !touched.has(q.i) &&
+        !touched.has(q.j) &&
+        net[q.i]?.some((e) => e.to === q.j),
+    );
+    if (!changed) this.cache.clear();
+    else
+      for (const [k, path] of this.cache)
+        if (!path.length || path.some((i) => touched.has(i)))
+          this.cache.delete(k);
+    for (const i of touched)
+      for (const e of net[i] ?? [])
+        if (!e.rev) delete s.ops.directions[pair(i, e.to)];
+    this.equipment();
+    this.maint = upkeep(net);
+    s.spent += price;
+    if (!this.free) s.cash -= price;
+    s.ops.dispatch = s.ops.dispatch.filter((a) =>
+      a.p.every(
+        (i, k) =>
+          k === a.p.length - 1 || net[i]?.some((e) => e.to === a.p[k + 1]),
+      ),
+    );
+    s.cars = s.cars.filter((a) => {
+      if (changed && !a.p.some((i, k) => k >= a.k && touched.has(i)))
+        return true;
+      let i = a.p[a.k],
+        j = a.p[a.k + 1],
+        end = a.p.at(-1)!,
+        edge = net[i]?.find(
+          (e) =>
+            e.to === j &&
+            (a.v !== 5 || walkable(e)) &&
+            e.lanes &&
+            (a.rescue || e.mask & (1 << a.v)),
+        );
+      let p = edge ? this.path(j, end, a.v, i) : this.path(i, end, a.v);
+      if (!p.length && Object.keys(this.blocked).length)
+        p = route(net, edge ? j : i, end, a.v, this.load, edge ? i : -1);
+      if (!p.length || (!edge && p.length === 1)) {
+        if (!a.rescue) this.miss(a.origin);
+        return false;
+      }
+      if (edge) {
+        a.p = [i, ...p];
+        a.l = Math.min(
+          a.l,
+          edge.lanes -
+            1 +
+            Number(edge.rev && s.ops.directions[pair(i, j)]?.owner === i),
+        );
+      } else {
+        a.p = p;
+        a.x = a.s = a.l = 0;
+      }
+      if (a.v === 5) a.l = -1;
+      else if (a.l < 0) a.l = 0;
+      a.arc = undefined;
+      a.passing = undefined;
+      a.k = 0;
+      return true;
+    });
+  }
+  spawn(index: Map<string, Car[]>, closed: Set<string>) {
+    let s = this.state,
+      cities = this.w.cities.filter((a) => this.net[a.i]?.length),
+      id = ++s.seq,
+      r = rand(id + this.w.seed);
+    if (s.cars.length >= c.maxCars) {
+      this.miss();
+      return;
+    }
+    let pool = r < 0.8 && cities.length >= 2 ? cities : this.w.cities;
+    let total = pool.reduce((n, b) => n + b.pop, 0),
+      draw = rand(id * 23) * total;
+    let a = pool.find((b) => (draw -= b.pop) <= 0) ?? pool[0],
+      v =
+        a.type === 2 || a.type === 4
+          ? (id % 2) + 1
+          : r < 0.5
+            ? 0
+            : 3 + (id % 3);
+    let opts = pool.filter((x) => x !== a),
+      preferred = opts.filter((x) =>
+        v === 2
+          ? x.type === 4 || x.type === 2
+          : a.type === 0
+            ? x.type === 1 || x.type === 3
+            : x.type === 0,
+      );
+    if (preferred.length && rand(id * 103) < 0.7) opts = preferred;
+    let b = opts[Math.floor(rand(id * 47) * opts.length)],
+      p = this.path(a.i, b.i, v);
+    if (!p.length) {
+      if (v === 5) {
+        const cross = chooseCrossing(this.net, this.w, a.i, id, s.time);
+        if (
+          cross &&
+          !s.crossings.some((q) => q.i === cross.i && q.j === cross.j)
+        ) {
+          const occupied = index.get(pair(cross.i, cross.j))?.some((car) => {
+            const u = car.p[car.k],
+              b = car.p[car.k + 1];
+            if (
+              car.v === 5 ||
+              !(
+                (u === cross.i && b === cross.j) ||
+                (u === cross.j && b === cross.i)
+              )
+            )
+              return false;
+            const delta = (u === cross.i ? cross.at : 1 - cross.at) - car.x;
+            return delta > -0.24 && delta < 0.25;
+          });
+          if (!occupied || cross.raised) {
+            s.crossings.push(cross);
+            return;
+          }
+        }
+      }
+      this.miss(a.i);
+      return;
+    }
+    let edge = this.net[p[0]].find((e) => e.to === p[1])!,
+      l =
+        v === 5
+          ? -1
+          : (Array.from({ length: edge.lanes }, (_, m) => m).find(
+              (m) =>
+                m >= (this.blocked[pair(p[0], p[1])] || 0) &&
+                laneOK(edge, m, v, p.length > 2 ? side(p[1], p[2]) : -1),
+            ) ?? 0);
+    if (closed.has(pair(p[0], p[1]))) {
+      this.miss(p[0]);
+      return;
+    }
+    if (
+      index
+        .get(pair(p[0], p[1]))
+        ?.some(
+          (a) =>
+            a.p[a.k] === p[0] &&
+            a.p[a.k + 1] === p[1] &&
+            a.l === l &&
+            a.x <
+              (c.lengths[a.v] + c.lengths[v]) / 2 +
+                c.clearanceGap * c.weatherGap[s.ops.weather],
+        )
+    ) {
+      this.miss(a.i);
+      return;
+    }
+    s.cars.push({
+      id,
+      origin: p[0],
+      p,
+      k: 0,
+      x: 0,
+      s: 0,
+      v,
+      l,
+      wait: 0,
+      born: s.time,
+    });
+    const token = pair(p[0], p[1]);
+    if (!index.has(token)) index.set(token, []);
+    index.get(token)!.push(s.cars.at(-1)!);
+  }
+  step(demand = 1, dt = c.step) {
+    let s = this.state,
+      t = (s.time += dt);
+    tick(this);
+    if (Math.floor(t) !== Math.floor(t - dt)) sample(this);
+    const gapSize = c.gap * c.weatherGap[s.ops.weather],
+      wet = c.weatherSpeed[s.ops.weather];
+    const rings = new Map<number, number>(),
+      evac = new Set<number>(),
+      reversing = new Set<string>();
+    if (Math.floor(t / 10) !== Math.floor((t - dt) / 10)) {
+      for (const [id, p] of this.cache)
+        if (p.some((i, k) => (this.load[i + "-" + p[k + 1]] || 0) > 2))
+          this.cache.delete(id);
+    }
+    let peak = Math.sin((t * Math.PI * 4) / (c.week / 7)) > 0.4;
+    s.due +=
+      dt * demand * (peak ? 2 : 0.65) * (this.free ? 1 : 1 + s.week * c.growth);
+    if (s.due >= 1) {
+      const index = new Map<string, Car[]>(),
+        closed = new Set<string>();
+      for (const a of s.cars) {
+        const token = pair(a.p[a.k], a.p[a.k + 1]);
+        if (!index.has(token)) index.set(token, []);
+        index.get(token)!.push(a);
+        if (a.passing?.lane === -2)
+          for (const link of a.passing.links) closed.add(link);
+      }
+      while (s.due >= 1) {
+        s.due--;
+        this.spawn(index, closed);
+      }
+    }
+    s.crossings = s.crossings.filter((q) => t - q.start < duration);
+    const stops = new Map<string, number>();
+    for (const q of s.crossings)
+      if (!q.raised) {
+        stops.set(q.i + "-" + q.j, q.at);
+        stops.set(q.j + "-" + q.i, 1 - q.at);
+      }
+    const ids = new Map<number, Car>(),
+      reserved = new Set<string>(),
+      opposing = new Set<string>();
+    const reserve = (a: Car) => {
+      const pass = a.passing!;
+      for (const token of pass.links) reserved.add(token);
+      if (pass.lane === -2)
+        for (let k = a.k; k < pass.until; k++)
+          opposing.add(a.p[k + 1] + "-" + a.p[k]);
+    };
+    let priority = new Map<number, number>();
+    let lanes = new Map<string, Car[]>(),
+      busy = new Set<number>(),
+      load: Record<string, number> = {},
+      density: Record<number, number[]> = {};
+    let lane = (i: number, j: number, l: number) => {
+      let key = i + "-" + j + "-" + l;
+      if (!lanes.has(key)) lanes.set(key, []);
+      return lanes.get(key)!;
+    };
+    for (let a of s.cars) {
+      let i = a.p[a.k],
+        j = a.p[a.k + 1],
+        key = i + "-" + j;
+      ids.set(a.id, a);
+      if (a.passing) reserve(a);
+      if (a.arc !== undefined)
+        rings.set(
+          j,
+          (rings.get(j) || 0) | arcMask(side(j, i), side(j, a.p[a.k + 2])),
+        );
+      if (a.rescue) evac.add(j);
+      if (a.l === 1) reversing.add(pair(i, j));
+      if (a.v === 5) {
+        lane(i, j, -1).push(a);
+        continue;
+      }
+      if (a.x > 0.75 && a.p[a.k + 2] !== undefined) {
+        let out = this.net[j].find((e) => e.to === a.p[a.k + 2])!;
+        if (signal(out, j, t))
+          priority.set(
+            j,
+            Math.min(
+              priority.get(j) ?? 3,
+              out.type === 14 ? 0 : out.rule === 2 ? 2 : out.rule === 1 ? 3 : 1,
+            ),
+          );
+      }
+      lane(i, j, a.l).push(a);
+      load[key] = (load[key] || 0) + 1;
+      let q = (density[i] ??= [0, 0, 0]);
+      q[0]++;
+      q[1] += a.s;
+      if (a.s < 4) q[2]++;
+      if (this.net[i].length > 2 && a.x > 0 && a.x < c.gap) busy.add(i);
+    }
+    for (const [i, e] of this.revLinks)
+      reversible(s.ops, i, e, t, reversing.has(pair(i, e.to)));
+    this.load = load;
+    this.density = density;
+    for (let row of lanes.values())
+      if (row.length > 1) row.sort((a, b) => a.x - b.x);
+    // Change lanes against the ordered occupancy snapshot before movement.
+    for (const a of s.cars) {
+      if (a.v === 5 || a.arc !== undefined) continue;
+      const { p, k } = a,
+        i = p[k],
+        j = p[k + 1];
+      if (
+        !a.l &&
+        !a.visual &&
+        !s.ops.incidents.length &&
+        load[i + "-" + j] === 1
+      )
+        continue;
+      const e = this.net[i].find((f) => f.to === j)!,
+        row = lane(i, j, a.l);
+      const leader = row.find((b) => b.x > a.x),
+        blocked = this.blocked[pair(i, j)] || 0;
+      const available = (l: number) =>
+        lane(i, j, l).every(
+          (b) => Math.abs(a.x - b.x) > spacing(a, b, s.ops.weather),
+        );
+      let target = a.l;
+      if (a.passing) {
+        const other = ids.get(a.passing.leader);
+        const ahead = other
+          ? p.slice(k, a.passing.until + 1).indexOf(other.p[other.k])
+          : -1;
+        const cleared =
+          !other ||
+          a.x - ahead - other.x >= spacing(a, other, s.ops.weather) + 0.025;
+        if (
+          available(0) &&
+          (cleared || (k + 1 >= a.passing.until && a.x > 0.84) || blocked)
+        ) {
+          target = 0;
+          a.passing = undefined;
+          a.cooldown = t + 1.5;
+        }
+      } else if (a.l === -2 && available(0)) target = 0;
+      else if (
+        blocked > a.l &&
+        blocked < e.lanes &&
+        available(blocked) &&
+        laneOK(e, blocked, a.v)
+      )
+        target = blocked;
+      else if (
+        e.passing &&
+        a.l === 0 &&
+        leader &&
+        leader.x - a.x < gapSize * 3.4 &&
+        (a.cooldown ?? 0) < t
+      ) {
+        const pass = consider(
+          a,
+          leader,
+          this.net,
+          load,
+          reserved,
+          this.blocked,
+          stops,
+          s.ops.weather,
+          lane,
+        );
+        if (pass) {
+          a.passing = pass;
+          target = pass.lane;
+          reserve(a);
+        }
+      } else if (
+        a.l === 1 &&
+        !e.rev &&
+        available(0) &&
+        laneOK(e, 0, a.v) &&
+        !blocked &&
+        a.x > 0.65 &&
+        p[k + 2] !== undefined &&
+        this.net[j].some((f) => f.to === p[k + 2] && f.type === 15)
+      )
+        target = 0;
+      if (target !== a.l) {
+        row.splice(row.indexOf(a), 1);
+        a.visual ??= a.l;
+        a.l = target;
+        const dest = lane(i, j, target);
+        dest.push(a);
+        dest.sort((x, y) => x.x - y.x);
+      }
+      a.visual =
+        (a.visual ?? a.l) +
+        Math.max(
+          -dt * c.changeRate,
+          Math.min(dt * c.changeRate, a.l - (a.visual ?? a.l)),
+        );
+    }
+    let end = new Set<number>(),
+      moved = new Set<number>();
+    for (let row of lanes.values())
+      for (let z = row.length - 1; z >= 0; z--) {
+        let a = row[z];
+        if (moved.has(a.id)) continue;
+        let { p, k, v } = a,
+          i = p[k],
+          j = p[k + 1],
+          h = p[k + 2],
+          e = this.net[i].find((b) => b.to === j)!,
+          f = this.net[j]?.find((b) => b.to === h),
+          angle = f ? Math.abs(3 - Math.abs(side(j, i) - side(j, h))) : 0;
+        const sectors = f?.ring ? arcMask(side(j, i), side(j, h)) : 0,
+          conflict = !!((rings.get(j) || 0) & sectors);
+        const obstruction = s.ops.incidents.length
+          ? this.blocked[pair(i, j)] || 0
+          : 0;
+        const leaving = e.type === 6 && f?.type === 15;
+        let top =
+            Math.min(
+              e.limits[a.l] || Infinity,
+              preferred(a, e),
+              leaving ? f.speed + (1 - a.x) * 50 : Infinity,
+            ) *
+            wet *
+            (obstruction ? 0.55 : 1) *
+            (evac.has(j) && !a.rescue ? 0.65 : 1) *
+            (1 - (s.ops.stats[i + "-" + j]?.wear || 0) * 0.003),
+          cap = top,
+          l = 0,
+          space = row[z + 1]
+            ? row[z + 1].x - a.x - spacing(a, row[z + 1], s.ops.weather)
+            : 2;
+        const arcNode = a.x < 0.5 ? i : j,
+          arcFrom = a.x < 0.5 ? p[k - 1] : i,
+          arcTo = a.x < 0.5 ? j : h;
+        let travel = 1;
+        if (
+          arcFrom !== undefined &&
+          arcTo !== undefined &&
+          v !== 5 &&
+          side(arcNode, arcFrom) !== (side(arcNode, arcTo) + 3) % 6
+        ) {
+          const curve = bend(arcFrom, arcNode, arcTo, this.net);
+          travel = curve.length(
+            section(this.net, i, j).offset(a.visual ?? a.l),
+          );
+          top = Math.min(top, limit(e, v, curve.angle) * wet);
+          if (row[z + 1])
+            space = Math.min(
+              space,
+              row[z + 1].x -
+                a.x -
+                spacing(a, row[z + 1], s.ops.weather) / travel,
+            );
+        }
+        if (v !== 5 && a.l < obstruction && obstruction && a.x <= 0.68)
+          space = Math.min(space, 0.68 - a.x);
+        if (
+          a.l === -2 &&
+          (a.passing?.until ?? 0) <= k + 1 &&
+          a.x > 0.58 &&
+          lane(i, j, 0).some((b) => Math.abs(a.x - b.x) < gapSize)
+        )
+          space = Math.min(space, 0.98 - a.x);
+        if (v === 5) {
+          l = -1;
+          if (f && (lane(j, h, -1)[0]?.x ?? 2) < c.gap) {
+            space = Math.min(space, 1 - a.x);
+            cap = 0;
+          }
+        } else if (f) {
+          cap = Math.min(
+            limit(f, v, angle),
+            this.net[j].length > 2 && e.type !== 15 && !leaving && e.type !== 6
+              ? 45
+              : 150,
+          );
+          let best = -1;
+          const aux =
+            (f.aux === 1 && e.type === 15) ||
+            (f.aux === -1 &&
+              this.net[h].some((g) => g.to === p[k + 3] && g.type === 15));
+          const extra =
+            aux ||
+            (f.rev && reversible(s.ops, j, f, t, reversing.has(pair(j, h))));
+          for (
+            let m = s.ops.incidents.length ? this.blocked[pair(j, h)] || 0 : 0;
+            m < f.lanes + Number(extra);
+            m++
+          ) {
+            if (
+              !laneOK(f, m, v, p[k + 3] === undefined ? -1 : side(h, p[k + 3]))
+            )
+              continue;
+            if (
+              f.turn &&
+              f.lanes > 1 &&
+              p[k + 3] !== undefined &&
+              f.exclusive < 0
+            ) {
+              let turns = Math.abs(side(h, j) - side(h, p[k + 3])) !== 3;
+              if ((m === f.lanes - 1) !== turns) continue;
+            }
+
+            const front = lane(j, h, m)[0];
+            let gap = front
+              ? front.x - spacing(a, front, s.ops.weather) + gapSize
+              : 2;
+            if (m === a.l && front)
+              space = Math.min(
+                space,
+                1 - a.x + front.x - spacing(a, front, s.ops.weather),
+              );
+            if (f.ring && gap < 0.45 + gapSize) continue;
+            if (aux && m === 2 && gap >= gapSize) gap += 4;
+            if (!aux && m === a.l && gap >= gapSize) gap += 3;
+            if (m === 1 && reserved.has(pair(j, h)) && a.l !== 1 && !a.passing)
+              continue;
+            if (
+              f.type === 6 &&
+              m === 0 &&
+              this.net[h].some((b) => b.type === 15 && b.to === p[k + 3]) &&
+              gap >= gapSize
+            )
+              gap += 2;
+            if (gap > best) {
+              best = gap;
+              l = m;
+            }
+          }
+          if (a.passing && a.passing.until > k + 1) {
+            l = a.passing.lane;
+            best = lane(j, h, l)[0]?.x ?? 2;
+          }
+
+          if (
+            opposing.has(j + "-" + h) ||
+            (a.wait < 2 &&
+              (priority.get(j) ?? 3) <
+                (f.rule === 2 ? 2 : f.rule === 1 ? 3 : 1)) ||
+            (evac.has(j) && !a.rescue && !a.arc && a.wait < 1) ||
+            best < gapSize ||
+            (load[h + "-" + j] && lane(h, j, -2).length > 0) ||
+            (f.ring && conflict && a.arc === undefined) ||
+            busy.has(j) ||
+            !signal(f, j, t) ||
+            (f.rule === 1 && a.wait < 0.7) ||
+            (f.rule === 2 && a.wait < 0.25)
+          ) {
+            cap = 0;
+            space = Math.min(space, 1 - a.x);
+          }
+        }
+        if (f?.ring && v !== 5) {
+          top = Math.min(top, 30);
+          if (a.x >= 0.5 && a.arc === undefined && cap > 0 && !conflict) {
+            a.arc = 0;
+            a.exitLane = l;
+            a.inner =
+              f.ring === 2 && (side(j, i) - side(j, h) + 6) % 6 > 2 ? 1 : 0;
+            rings.set(j, (rings.get(j) || 0) | sectors);
+          }
+          if (a.arc !== undefined) {
+            const sweep = (side(j, i) - side(j, h) + 6) % 6 || 6;
+            a.arc = Math.min(
+              1,
+              a.arc + (dt * 6 * wet) / (sweep * c.ringSeconds * f.diameter),
+            );
+            if (a.arc < 1) {
+              a.x = 0.5;
+              a.s = Math.min(24 * wet, top);
+              continue;
+            }
+            if (!cap) {
+              a.s = 0;
+              continue;
+            }
+            a.x = 1;
+          } else space = Math.min(space, 0.5 - a.x);
+        }
+        const stop = stops.get(i + "-" + j);
+        if (v !== 5 && stop !== undefined && a.x < stop)
+          space = Math.min(space, stop - a.x - 0.24);
+        const curveDistance = Math.max(0, (angle && cap > 0 ? 0.5 : 1) - a.x);
+        const decel = Math.sqrt(
+          cap * cap + 2 * c.braking[v] * curveDistance * ((3600 * c.km) / 6),
+        );
+        let desired = Math.min(top, decel);
+        if (row[z + 1])
+          desired = Math.min(
+            desired,
+            Math.sqrt(
+              row[z + 1].s ** 2 + 2 * c.braking[v] * Math.max(0, space) * 60,
+            ),
+          );
+        if (e.radar && v < 4) desired = Math.min(desired, e.speed * 0.92);
+        a.s += Math.max(
+          -c.braking[v] * dt,
+          Math.min(c.acceleration[v] * dt, desired - a.s),
+        );
+        a.s = Math.min(top, a.s);
+        let move = Math.min(
+          (a.s * dt * 6) / (3600 * c.km * travel),
+          Math.max(0, space),
+        );
+        s.moving += dt;
+        if (move < 0.0001) {
+          a.delay = (a.delay || 0) + dt;
+          s.delay += dt;
+          a.s = 0;
+          a.wait += dt;
+        } else a.wait = 0;
+        a.x += move;
+        if (a.x >= 1 - 1e-7) {
+          if (f && cap === 0) {
+            a.x = 1;
+            continue;
+          }
+          if (v !== 5) record(s.ops, a, t);
+          if (e.type === 15) a.usedRamp = true;
+          if (e.zone !== 63) a.usedZone = true;
+          if (f) {
+            if (v !== 5 && this.net[j].length > 2) busy.add(j);
+            a.visual ??= a.l;
+            a.k++;
+            a.x = a.arc === undefined ? a.x - 1 : 0.5;
+            a.arc = undefined;
+            a.inner = undefined;
+            a.l = l;
+            moved.add(a.id);
+            lane(j, h, l).unshift(a);
+            row.splice(z, 1);
+          } else {
+            end.add(a.id);
+            if (a.rescue) {
+              respond(this, a.rescue, v);
+              continue;
+            }
+            if (a.usedRamp) s.ops.servedRamp++;
+            if (a.usedZone) s.ops.servedZone++;
+            s.done++;
+            s.weekly++;
+            if ((a.delay || 0) < 3) s.fast++;
+            s.seconds += t - a.born;
+            for (let city of [a.origin ?? p[0], j])
+              if (!s.served.includes(city)) {
+                s.served.push(city);
+                s.people += this.w.cities.find((b) => b.i === city)?.pop ?? 0;
+              }
+            if (!this.free) {
+              s.cash += c.fare;
+              s.earned += c.fare;
+            }
+          }
+        }
+      }
+    if (end.size) s.cars = s.cars.filter((a) => !end.has(a.id));
+    bonus(this);
+    settle(s, this.w, this.free, this.maint);
+  }
+}

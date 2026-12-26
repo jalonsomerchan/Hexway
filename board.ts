@@ -1,0 +1,586 @@
+import { cfg } from "./config.ts";
+import { trajectory, ringPose, section } from "./geometry.ts";
+import { operations, direction } from "./operations";
+import { pair, key } from "./mobility";
+import { side } from "./roads";
+import { duration, type Crossing } from "./crossings";
+import {
+  Application,
+  Sprite,
+  Texture,
+  Container,
+  Graphics,
+  Text,
+} from "pixi.js";
+import { sector, roadArt, vehicle } from "./art.ts";
+import { type World, xy, pick } from "./world.ts";
+import { type Net } from "./roads.ts";
+export const colors = ["#ff704b", "#2687d8", "#ffb623", "#9561c8", "#159e7a"];
+export class Board {
+  filter = -1;
+  visibleKeys: number[] = [];
+  ops = operations();
+  time = 0;
+  zone: number[] = [];
+  weather = new Graphics();
+  app = new Application();
+  land = new Container();
+  roads = new Container();
+  paint = new Graphics();
+  traffic = new Container();
+  walkers = new Graphics();
+  labels = new Container();
+  sectors = new Map<string, Sprite>();
+  fleet: Sprite[] = [];
+  textures = new Map<number, Texture>();
+  w!: World;
+  net: Net = {};
+  x = 64;
+  y = 55;
+  z = 24;
+  home = true;
+  quality = 2;
+  grid = false;
+  mode = 0;
+  selected = -1;
+  preview: import("./interchanges.ts").Preview | null = null;
+  path: number[] = [];
+  unmet: Record<number, number> = {};
+  served: number[] = [];
+  density: Record<number, number[]> = {};
+  cars: number[][] = [];
+  old = new Map<number, number[]>();
+  stamp = 0;
+  dirty = true;
+  overlay = true;
+  animate = true;
+  async init(el: HTMLElement) {
+    await this.app.init({
+      resizeTo: window,
+      resolution: Math.min(devicePixelRatio, 2),
+      autoDensity: true,
+      background: "#c5e1b5",
+      preference: "webgl",
+    });
+    el.append(this.app.canvas);
+    this.app.stage.addChild(
+      this.land,
+      this.roads,
+      this.paint,
+      this.traffic,
+      this.walkers,
+      this.labels,
+      this.weather,
+    );
+    this.app.ticker.add(() => {
+      if (!this.w) return;
+      if (this.dirty) this.draw();
+      if (this.overlay) this.highlight();
+      this.move();
+    });
+    window.addEventListener("resize", () => {
+      this.dirty = true;
+    });
+  }
+  clear(s: Sprite) {
+    s.texture.destroy(true);
+    s.destroy();
+  }
+  reset(w: World, net: Net, home = false) {
+    this.sectors.forEach((s) => this.clear(s));
+    this.sectors.clear();
+    this.w = w;
+    this.home = home;
+    this.cars = [];
+    this.old.clear();
+    this.labels.removeChildren().forEach((a) => a.destroy({ children: true }));
+    for (let a of w.cities) {
+      let group = new Container(),
+        txt = new Text({
+          text: a.name,
+          style: {
+            fontFamily: "Nunito Sans Variable, sans-serif",
+            fontSize: 14,
+            fontWeight: "900",
+            fill: "#22374a",
+          },
+          resolution: 2,
+        }),
+        b = txt.width + 40;
+      let g = new Graphics()
+        .roundRect(-b / 2, -15, b, 31, 16)
+        .fill({ color: 0x214835, alpha: 0.18 })
+        .roundRect(-b / 2, -17, b, 30, 15)
+        .fill(0xfffef7)
+        .circle(-b / 2 + 15, -2, 5)
+        .fill(colors[a.type]);
+      txt.anchor.set(0.5);
+      txt.position.set(8, -2);
+      group.addChild(g, txt);
+      this.labels.addChild(group);
+    }
+    [this.x, this.y] = xy(w.cities[0].i);
+    let [u, v] = xy(
+      w.cities.slice(1).sort((a, b) => {
+        let d = (i: number) => Math.hypot(xy(i)[0] - this.x, xy(i)[1] - this.y);
+        return d(a.i) - d(b.i);
+      })[0].i,
+    );
+    this.z = Math.max(
+      7,
+      Math.min(
+        26,
+        (innerWidth - 75) / (Math.abs(u - this.x) + 5),
+        (innerHeight - 435) / (Math.abs(v - this.y) + 5),
+      ),
+    );
+    this.x = (u + this.x) / 2;
+    this.y = (v + this.y) / 2 + 107 / this.z;
+    this.change(net);
+  }
+  change(net: Net) {
+    let affected = new Set<string>();
+    for (let k of new Set([...Object.keys(this.net), ...Object.keys(net)])) {
+      let i = +k;
+      if (this.net[i] === net[i]) continue;
+      let [u, v] = xy(i);
+      for (let x of [-2, 2])
+        for (let y of [-2, 2])
+          affected.add(
+            [
+              Math.floor((u + x) / 16) * 16,
+              Math.floor((v + y) / 13.8564) * 16,
+            ].join(),
+          );
+    }
+    this.sectors.forEach((s, k) => {
+      if (affected.has(k.split(",").slice(0, 2).join())) {
+        this.clear(s);
+        this.sectors.delete(k);
+      }
+    });
+    this.net = net;
+    this.dirty = true;
+  }
+  get left() {
+    return this.x - innerWidth / 2 / this.z;
+  }
+  get top() {
+    return this.y - innerHeight / 2 / this.z;
+  }
+  point(x: number, y: number) {
+    return pick(this.left + x / this.z, this.top + y / this.z, this.w.n);
+  }
+  zoom(f: number, x = innerWidth / 2, y = innerHeight / 2) {
+    let z = this.z;
+    this.z = Math.min(105, Math.max(4, z * f));
+    this.pan(
+      ((x - innerWidth / 2) * (1 - z / this.z) * -this.z) / z,
+      ((y - innerHeight / 2) * (1 - z / this.z) * -this.z) / z,
+    );
+  }
+  pan(dx: number, dy: number) {
+    this.x = Math.max(0, Math.min(this.w.n, this.x - dx / this.z));
+    this.y = Math.max(0, Math.min(this.w.n * 0.866, this.y - dy / this.z));
+    this.dirty = true;
+  }
+  draw() {
+    if (this.home) {
+      this.z = Math.max(innerWidth / 60, innerHeight / 40);
+      this.x = innerWidth < 700 ? 72 : 62;
+      this.y = 55;
+    }
+    let z = this.z,
+      x = this.left,
+      y = this.top,
+      r = x + innerWidth / z,
+      b = y + innerHeight / z,
+      q = z < 10 ? 0 : z < 35 ? 1 : this.quality;
+    let used = new Set<string>(),
+      keys = Object.keys(this.net).map(Number);
+    for (
+      let i = Math.max(0, Math.floor(x / 16) * 16);
+      i <= r && i < this.w.n;
+      i += 16
+    )
+      for (
+        let j = Math.max(0, Math.floor(y / 13.8564) * 16);
+        j * 0.866 <= b && j < this.w.n;
+        j += 16
+      ) {
+        let k = [i, j, q, this.grid].join(),
+          s = this.sectors.get(k);
+        used.add(k);
+        if (!s) {
+          s = new Sprite(
+            Texture.from(sector(this.w, this.net, i, j, this.grid, q)),
+          );
+          this.land.addChild(s);
+          this.sectors.set(k, s);
+          let rk = k + ",road",
+            list = keys.filter((a) => {
+              let [u, v] = xy(a);
+              return (
+                u >= i - 1 &&
+                u < i + 17 &&
+                v >= j * 0.866 - 1 &&
+                v < (j + 16) * 0.866 + 1
+              );
+            });
+          if (list.length) {
+            let road = new Sprite(
+              Texture.from(
+                roadArt(
+                  this.net,
+                  list,
+                  i,
+                  j * Math.sqrt(0.75),
+                  32,
+                  512,
+                  16 * 32 * Math.sqrt(0.75),
+                  q || 0.5,
+                ),
+              ),
+            );
+            this.roads.addChild(road);
+            this.sectors.set(rk, road);
+          }
+        }
+        s.position.set((i - x) * z, (j * Math.sqrt(0.75) - y) * z);
+        s.width = 16 * z + 0.4;
+        s.height = 16 * Math.sqrt(0.75) * z + 0.4;
+        let road = this.sectors.get(k + ",road");
+        if (road) {
+          used.add(k + ",road");
+          road.position.copyFrom(s.position);
+          road.width = s.width;
+          road.height = s.height;
+        }
+      }
+    this.sectors.forEach((s, k) => {
+      if (!used.has(k)) {
+        this.clear(s);
+        this.sectors.delete(k);
+      }
+    });
+    this.labels.children.forEach((g, k) => {
+      let [u, v] = xy(this.w.cities[k].i);
+      g.position.set((u - x) * z, (v - y) * z - Math.min(69, z * 2.35));
+      g.scale.set(Math.min(1, z / 15 + 0.25));
+    });
+    this.drawCrossings();
+    this.visibleKeys = keys.filter((i) => {
+      const [u, v] = xy(i);
+      return u >= x - 2 && v >= y - 2 && u <= r + 2 && v <= b + 2;
+    });
+    this.dirty = false;
+    this.overlay = true;
+  }
+  highlight() {
+    let g = this.paint.clear(),
+      z = this.z;
+    let pos = (i: number) => {
+      let [x, y] = xy(i);
+      return [(x - this.left) * z, (y - this.top) * z] as const;
+    };
+    if (this.mode)
+      for (let k of this.visibleKeys) {
+        let i = +k,
+          [n = 0, s = 0, q = 0] = this.density[i] ?? [],
+          [x, y] = pos(i);
+        for (let e of this.net[i]) {
+          if (this.filter !== -1 && e.type !== this.filter) continue;
+          const stat = this.ops.stats[key(i, e.to)];
+          if (stat) {
+            n = stat.lanes.reduce((sum, value) => sum + value, 0);
+            s = stat.sum;
+            q = stat.queue;
+          }
+          let [a, b] = pos(e.to),
+            f = [
+              0,
+              n / 4,
+              n / Math.max(1, e.lanes) / 4,
+              n ? 1 - s / n / e.speed : 0,
+              q / 3,
+              0,
+              0,
+              e.paid / 500,
+              e.lanes ? 0 : 1,
+              this.ops.stats[key(i, e.to)]?.accidents || 0,
+              (this.ops.stats[key(i, e.to)]?.wear || 0) / 100,
+              e.zone === 63 ? 0 : 1,
+            ][this.mode];
+          g.moveTo(x, y)
+            .lineTo((a + x) / 2, (b + y) / 2)
+            .stroke({
+              width: z * 0.29,
+              color: f > 0.66 ? 0xeb5038 : f > 0.33 ? 0xffbe24 : 0x00c993,
+            });
+        }
+      }
+    if (this.mode === 5 || this.mode === 6)
+      for (let a of this.w.cities)
+        g.circle(...pos(a.i), z).fill({
+          color: (
+            this.mode === 5 ? !this.unmet[a.i] : this.served.includes(a.i)
+          )
+            ? 0x00c993
+            : 0xeb5038,
+          alpha: 0.65,
+        });
+    if (!this.home)
+      for (let a of this.w.cities)
+        if (!this.net[a.i])
+          g.circle(...pos(a.i), z * 0.32)
+            .fill(0xffffff)
+            .circle(...pos(a.i), z * 0.21)
+            .fill(colors[a.type]);
+    if (this.selected >= 0)
+      g.circle(...pos(this.selected), z * 0.52).stroke({
+        width: 3,
+        color: 0xff9d20,
+      });
+    if (this.path.length) {
+      g.circle(...pos(this.path[0]), z * 0.35).fill(0x109965);
+      g.moveTo(...pos(this.path[0]));
+      for (let i of this.path) g.lineTo(...pos(i));
+      g.stroke({
+        color: 0xffffff,
+        width: z * 0.53,
+        cap: "round",
+        join: "round",
+      });
+      g.moveTo(...pos(this.path[0]));
+      for (let i of this.path) g.lineTo(...pos(i));
+      g.stroke({
+        color: 0x079969,
+        width: z * 0.36,
+        cap: "round",
+        join: "round",
+      });
+    }
+    if (this.preview) {
+      for (const [list, color] of [
+        [this.preview.links, 0x039e74],
+        [this.preview.remove, 0xf6a01a],
+        [this.preview.bad, 0xe54432],
+      ] as const)
+        for (const [i, j] of list) {
+          const [x, y] = pos(i),
+            [u, v] = pos(j);
+          if (i === j) {
+            g.circle(x, y, 0.5 * z).fill({ color, alpha: 0.8 });
+            continue;
+          }
+          g.moveTo(x, y)
+            .lineTo(u, v)
+            .stroke({
+              width: z * 0.45,
+              color: 0xffffff,
+              alpha: 0.9,
+              cap: "round",
+            });
+          g.moveTo(x, y)
+            .lineTo(u, v)
+            .stroke({ width: z * 0.33, color, alpha: 0.84, cap: "round" });
+          if (z > 11) {
+            const a = Math.atan2(v - y, u - x),
+              dx = Math.cos(a) * z * 0.11,
+              dy = Math.sin(a) * z * 0.11,
+              m = (x + u) / 2,
+              n = (y + v) / 2;
+            g.moveTo(m - dx - dy, n - dy + dx)
+              .lineTo(m + dx, n + dy)
+              .lineTo(m - dx + dy, n - dy - dx)
+              .stroke({ width: 1.6, color: 0xffffff });
+          }
+        }
+      for (const i of this.preview.rounds)
+        g.circle(...pos(i), z * 0.4)
+          .fill(0xffffff)
+          .circle(...pos(i), z * 0.31)
+          .fill(0x12916c)
+          .circle(...pos(i), z * 0.14)
+          .fill(0xc0e595);
+    }
+    for (const i of this.zone)
+      g.circle(...pos(i), z * 0.49).fill({ color: 0x8155ea, alpha: 0.6 });
+    for (const k of this.visibleKeys) {
+      const i = +k,
+        [x, y] = pos(i);
+      if (x < -z || y < -z || x > innerWidth + z || y > innerHeight + z)
+        continue;
+      for (const e of this.net[i]) {
+        const [u, v] = pos(e.to);
+        if (e.rev && i < e.to) {
+          const d = this.ops.directions[pair(i, e.to)],
+            a = (d?.owner ?? direction(e, i, this.time)) === i ? 1 : -1;
+          const dx = (u - x) * a * 0.14,
+            dy = (v - y) * a * 0.14,
+            m = (x + u) / 2,
+            n = (y + v) / 2;
+          g.circle(m, n, z * 0.16).fill(0x263244);
+          if (d?.until) g.circle(m, n, z * 0.09).fill(0xff673a);
+          else
+            g.moveTo(m - dx, n - dy)
+              .lineTo(m + dx, n + dy)
+              .lineTo(m - dy * 0.5, n + dx * 0.5)
+              .stroke({ color: 0x50f097, width: 2 });
+        }
+        if (e.panel && z > 13) {
+          const warn = e.panel === 2 || !!this.ops.panels[key(i, e.to)];
+          const m = x + (u - x) * 0.35 - (v - y) * 0.34,
+            n = y + (v - y) * 0.35 + (u - x) * 0.34;
+          g.roundRect(m - 8, n - 5, 16, 10, 2)
+            .fill(0x263244)
+            .moveTo(m - 5, n)
+            .lineTo(m + 4, n)
+            .lineTo(m + 1, n - 3)
+            .stroke({ color: warn ? 0xffbe24 : 0x62eea0, width: 2 });
+        }
+      }
+    }
+    for (const a of this.ops.incidents) {
+      const [x, y] = pos(a.i),
+        [b, d] = pos(a.j),
+        u = (x + b) / 2,
+        v = (y + d) / 2;
+      if (z > 42 && a.start <= this.time && a.kind !== 2) {
+        const dx = (b - x) / z,
+          dy = (d - y) / z;
+        for (const sign of [-1, 1]) {
+          const cx = u + sign * dx * z * 0.26,
+            cy = v + sign * dy * z * 0.26;
+          g.roundRect(cx - 6, cy - 3, 12, 7, 2)
+            .fill(sign === 1 ? 0xffab2a : 0xdf403b)
+            .rect(cx, cy - 2, 3, 5)
+            .fill(0x333e58);
+        }
+      }
+      g.circle(u, v, 11)
+        .fill(0xffffff)
+        .circle(u, v, 9)
+        .fill(a.kind === 2 ? 0xf9a130 : 0xdc4234);
+      g.moveTo(u, v - 5)
+        .lineTo(u, v + 1)
+        .stroke({ width: 2.5, color: 0xffffff })
+        .circle(u, v + 5, 1.4)
+        .fill(0xffffff);
+    }
+    const fog = this.weather.clear();
+    if (this.ops.weather) {
+      fog.rect(0, 0, innerWidth, innerHeight).fill({
+        color: this.ops.weather === 1 ? 0x3674ac : 0xf7fbff,
+        alpha: this.ops.weather === 1 ? 0.13 : 0.32,
+      });
+      if (this.ops.weather === 1) {
+        for (let k = 0; k < 110; k++) {
+          const x = (k * 151) % innerWidth,
+            y = (k * 41 + (this.animate ? this.time * 120 : 0)) % innerHeight;
+          fog.moveTo(x, y).lineTo(x - 3, y + 10);
+        }
+        fog.stroke({ color: 0xe9fbff, alpha: 0.5, width: 1 });
+      }
+    }
+    this.overlay = false;
+  }
+  crossings: Crossing[] = [];
+  crossingTime = 0;
+  crossingFrame(crossings: Crossing[], time: number) {
+    this.crossings = crossings;
+    this.crossingTime = time;
+    this.drawCrossings();
+  }
+  drawCrossings() {
+    const crossings = this.crossings,
+      time = this.crossingTime;
+    const g = this.walkers.clear();
+    for (const { i, j, at, start } of crossings) {
+      const [x, y] = xy(i),
+        [u, v] = xy(j),
+        z = this.z;
+      const d = ((time - start) / duration - 0.5) * 0.95;
+      const a = (x + (u - x) * at - (v - y) * d - this.left) * z,
+        b = (y + (v - y) * at + (u - x) * d - this.top) * z;
+      g.circle(a, b, z * 0.078)
+        .fill(0x243849)
+        .circle(a, b, z * 0.047)
+        .fill(0xffcc81);
+    }
+  }
+  update(cars: number[][]) {
+    this.old = new Map(this.cars.map((a) => [a[0], a]));
+    this.cars = cars;
+    this.stamp = performance.now();
+  }
+  move() {
+    let count = 0,
+      z = this.z,
+      f = this.animate ? Math.min(1, (performance.now() - this.stamp) / 50) : 1;
+    for (let a of this.cars) {
+      let [id, i, j, t, v, l] = a,
+        o = this.old.get(id);
+      if (o && o[1] === i) t = o[3] + (t - o[3]) * f;
+      let [u, b] = xy(i),
+        [x, y] = xy(j),
+        angle = Math.atan2(y - b, x - u),
+        dx = (u + (x - u) * t - this.left) * z,
+        dy = (b + (y - b) * t - this.top) * z;
+      if (dx < -20 || dy < -20 || dx > innerWidth + 20 || dy > innerHeight + 20)
+        continue;
+      let prev = a[7] ?? -1,
+        next = a[8] ?? -1;
+      if (o && o[1] === i) l = o[5] + (l - o[5]) * f;
+      let pose = trajectory(
+        this.net,
+        prev,
+        i,
+        j,
+        next,
+        t,
+        l,
+        v === 5 && this.net[i]?.find((e) => e.to === j)?.type !== 8,
+      );
+      if (a[9] >= 0 && next >= 0) {
+        const progress =
+          o && o[9] >= 0 && o[1] === i ? o[9] + (a[9] - o[9]) * f : a[9];
+        pose = ringPose(
+          j,
+          side(j, i),
+          side(j, next),
+          progress,
+          this.net[j]?.[0]?.diameter || 1,
+          a[10],
+          section(this.net, i, j).offset(l),
+          section(this.net, j, next).offset(a[11] ?? 0),
+        );
+      }
+      angle = pose.angle;
+      dx = (pose.x - this.left) * z;
+      dy = (pose.y - this.top) * z;
+      let k = v * 5 + (id % 5);
+      if (!this.textures.has(k))
+        this.textures.set(
+          k,
+          Texture.from(
+            vehicle(
+              v,
+              ["#ff4e3b", "#ffe14a", "#ffffff", "#5ccaff", "#ff9753"][id % 5],
+            ),
+          ),
+        );
+      let s = (this.fleet[count] ??= this.traffic.addChild(new Sprite()));
+      count++;
+      s.visible = true;
+      s.texture = this.textures.get(k)!;
+      s.anchor.set(0.5);
+      s.rotation = angle;
+      s.width = z * cfg.lengths[v];
+      s.height = z * (v === 5 ? 0.12 : 0.087);
+      s.position.set(dx, dy);
+    }
+    for (let i = count; i < this.fleet.length; i++)
+      this.fleet[i].visible = false;
+  }
+}

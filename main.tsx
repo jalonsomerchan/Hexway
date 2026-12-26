@@ -1,0 +1,1697 @@
+import { Batch, Catalog } from "./tools-ui";
+import { selection, choose } from "./batch";
+import { layout, snap, type Preview } from "./interchanges";
+import { Waypoints } from "lucide-react";
+import { bonusNames } from "./challenges";
+import { Advanced, Environment, titles, CirclePreview } from "./advanced";
+import { problem, ring, updatePair } from "./mobility";
+import type { Command } from "./operations";
+
+import { xy } from "./world";
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { create } from "zustand";
+import {
+  Trophy,
+  Infinity as Infinite,
+  Play,
+  Settings,
+  Volume2,
+  VolumeX,
+  ChevronRight,
+  Shuffle,
+  X,
+  Plus,
+  Minus,
+  Hand,
+  Construction,
+  TrafficCone,
+  Trash2,
+  ChartColumn,
+  Search,
+  Undo2,
+  Redo2,
+  House,
+  Users,
+  Coins,
+  Pause,
+  CalendarDays,
+  Target,
+  Check,
+  Save as Disk,
+  Map as MapIcon,
+  ArrowRight,
+} from "lucide-react";
+import "@fontsource-variable/nunito-sans";
+import "./style.css";
+import { Board, colors } from "./board";
+import { generate, layer, X as col, Y } from "./world";
+import { cfg, names, vehicles, terrain } from "./config";
+import {
+  build,
+  plan,
+  upkeep,
+  defaults,
+  side,
+  type Net,
+  type Rules,
+} from "./roads";
+import { objective, score } from "./economy";
+import { initial } from "./sim";
+import { games, save, type Save } from "./save";
+const board = new Board(),
+  fmt = (a: number) =>
+    a.toLocaleString("es-ES", {
+      maximumFractionDigits: 0,
+      useGrouping: "always",
+    }),
+  clock = (t: number) =>
+    new Date((t * 7 * 86400000) / cfg.week).toISOString().slice(11, 16);
+let worker: Worker,
+  game: Save,
+  history: { net: Net; cost: number }[] = [],
+  future: typeof history = [],
+  clipboard: Rules | undefined,
+  audio: AudioContext;
+const use = create(() => ({
+    batch: selection(),
+    params: layout,
+    center: -1,
+    home: true,
+    modal: "",
+    tool: 0,
+    seed: 0,
+    n: 128,
+    free: false,
+    road: 5,
+    cheap: false,
+    path: [] as number[],
+    cell: -1,
+    index: 0,
+    level: 0,
+    speed: 1,
+    demand: 1,
+    state: initial(),
+    msg: "",
+    revision: 0,
+    zone: [] as number[],
+    zmask: 63,
+    delivery: false,
+    pending: null as null | { net: Net; cost: number },
+    brush: 0,
+    filter: -1,
+    mode: 0,
+    settings: {
+      sound: true,
+      animate: true,
+      grid: false,
+      quality: 2,
+      ...JSON.parse(localStorage.hexSettings || "{}"),
+    },
+  })),
+  set = use.setState,
+  get = use.getState;
+let timeout = 0;
+function notify(msg: string) {
+  set({ msg });
+  clearTimeout(timeout);
+  timeout = window.setTimeout(() => set({ msg: "" }), 3500);
+}
+function click() {
+  if (!get().settings.sound) return;
+  audio ??= new AudioContext();
+  let a = audio.createOscillator(),
+    g = audio.createGain();
+  a.frequency.value = 520;
+  g.gain.value = 0.035;
+  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.09);
+  a.connect(g).connect(audio.destination);
+  a.start();
+  a.stop(audio.currentTime + 0.1);
+}
+function settings(p: object) {
+  let s = { ...get().settings, ...p };
+  localStorage.hexSettings = JSON.stringify(s);
+  set({ settings: s });
+  board.quality = s.quality;
+  board.animate = s.animate;
+  tool(get().tool);
+}
+function tool(i: number) {
+  if (get().msg.startsWith("Une los puntos")) set({ msg: "" });
+  set({
+    batch: selection(),
+    center: -1,
+    zone: [],
+    pending: null,
+    tool: i,
+    brush: 0,
+    path: [],
+    cell: -1,
+    index: 0,
+    level: 0,
+  });
+  board.grid = i === 1 || i === 7 || i === 6 || get().settings.grid;
+  board.dirty = true;
+}
+function modal(m = "") {
+  set({ modal: m });
+  worker?.postMessage({ speed: m && !get().home ? 0 : get().speed });
+}
+function run(
+  w: ReturnType<typeof generate>,
+  net: Net,
+  home: boolean,
+  s?: Save,
+) {
+  worker?.terminate();
+  history = [];
+  future = [];
+  board.reset(w, net, home);
+  board.filter = -1;
+  set({ filter: -1 });
+  board.mode = 0;
+  tool(0);
+  game = s ?? {
+    id: Date.now(),
+    version: 2,
+    seed: w.seed,
+    n: w.n,
+    cities: w.cities,
+    net,
+    free: home || get().free,
+    state: initial(),
+    demand: 1,
+  };
+  set({
+    home,
+    modal: "",
+    mode: 0,
+    state: game.state,
+    demand: game.demand,
+    speed: 1,
+    free: game.free,
+    seed: w.seed,
+    n: w.n,
+    msg: "",
+  });
+  worker = new Worker(new URL("./worker.ts", import.meta.url), {
+    type: "module",
+  });
+  let stamp = 0,
+    leaving = false,
+    alert = 0;
+  worker.onmessage = async ({ data: d }) => {
+    d.s.ops.stats ??= board.ops.stats;
+    board.ops = d.s.ops;
+    board.time = d.s.time;
+    board.update(d.cars);
+    board.crossingFrame(d.s.crossings, d.s.time);
+    board.density = d.density;
+    board.unmet = d.s.unmet;
+    board.served = d.s.served;
+    if (board.mode || d.s.ops.weather || d.s.ops.incidents.length)
+      board.overlay = true;
+    if (home) return;
+    if (d.lost)
+      notify(
+        "La restricción elimina accesos entre ciudades para " +
+          vehicles[d.lost - 1].toLowerCase() +
+          ".",
+      );
+    if (performance.now() - stamp > 200 || !get().speed || d.save) {
+      stamp = performance.now();
+      if (
+        stamp > alert &&
+        Object.values(d.density as Record<number, number[]>).some(
+          (a) => a[2] >= 5,
+        )
+      ) {
+        notify("Cola importante · Consulta Estadísticas → Colas");
+        alert = stamp + 30000;
+      }
+      if (d.s.ops.goals.won.length > get().state.ops.goals.won.length)
+        notify(bonusNames[d.s.ops.goals.won.at(-1)] + " · +" + cfg.bonus);
+      if (d.s.wins > get().state.wins)
+        notify("Objetivo conseguido · +1.500 · Red avanzada disponible");
+      w.cities = d.cities;
+      set({ state: d.s });
+      if (d.s.bad >= cfg.grace) set({ modal: "lost", speed: 0 });
+    }
+    if (d.save) {
+      try {
+        await save({
+          ...game,
+          net: d.net,
+          state: d.save,
+          cities: d.cities,
+          demand: get().demand,
+        });
+        if (leaving && d.exit) demo();
+      } catch {
+        leaving = false;
+        notify("No se pudo guardar la partida");
+      }
+    }
+  };
+  worker.postMessage({
+    w,
+    net,
+    free: game.free,
+    state: game.state,
+    speed: home ? 2 : 1,
+    demand: home ? 2 : game.demand,
+  });
+  worker.onmessageerror = () => notify("Error de simulación");
+  leave = () => {
+    leaving = true;
+    worker.postMessage({ speed: 0, save: true, exit: true });
+  };
+  if (!home) {
+    worker.postMessage({ save: true });
+    if (!s)
+      notify(
+        "Une los puntos de dos ciudades con la herramienta de carreteras.",
+      );
+  }
+}
+let leave = () => {};
+function demo(seed = 0) {
+  let w = generate(seed, 128),
+    net: Net = {},
+    a = w.cities;
+  for (let [i, j] of [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 0],
+    [0, 2],
+    [1, 4],
+    [2, 5],
+    [0, 6],
+  ]) {
+    let p = plan(w, a[i].i, a[j].i, 5);
+    net = build(w, net, p, 5).next;
+  }
+  run(w, net, true);
+}
+function send(command: Command) {
+  if (
+    ["work", "later"].includes(command.action) &&
+    !game.free &&
+    get().state.cash < cfg.repair * command.value
+  )
+    return notify("Presupuesto insuficiente");
+  worker.postMessage({ command, save: true });
+}
+function preview(net: Net, cost: number) {
+  const issue = problem(net);
+  if (issue) return notify(issue);
+  if (!cost) return change(net, cost);
+  set({ pending: { net, cost } });
+}
+function change(net: Net, cost: number, record = true) {
+  const issue = problem(net);
+  if (issue && record) return notify(issue);
+  if (!game.free && get().state.cash < cost && cost > 0)
+    return notify("Presupuesto insuficiente");
+  if (record) {
+    history.push({ net: board.net, cost });
+    if (history.length > 60) history.shift();
+    future = [];
+  }
+  if (board.w.cities.some((a) => board.net[a.i] && !net[a.i]))
+    notify("Una ciudad ha perdido su acceso a la red");
+  const changed = Array.from(
+    new Set([...Object.keys(board.net), ...Object.keys(net)]),
+  )
+    .map(Number)
+    .filter((i) => board.net[i] !== net[i]);
+  board.change(net);
+  worker.postMessage({ changed, net, price: cost, save: true });
+  set({
+    revision: get().revision + 1,
+    path: [],
+    state: { ...get().state, cash: get().state.cash - (game.free ? 0 : cost) },
+  });
+}
+function undo(redo = false) {
+  let a = redo ? future : history,
+    b = redo ? history : future,
+    v = a.at(-1);
+  if (v) {
+    if (!game.free && -v.cost > get().state.cash && v.cost < 0)
+      return notify("Saldo insuficiente");
+    a.pop();
+    b.push({ net: board.net, cost: -v.cost });
+    change(v.net, -v.cost, false);
+  }
+}
+function select(i: number, drag = false) {
+  if (i === undefined) return;
+  let { path, tool: t, road, cheap } = get();
+  if (t === 6) {
+    const b = get().batch;
+    set({ batch: choose(b, board.net, i + b.level * layer) });
+    return;
+  }
+  if (t === 7) {
+    const { center, rotation } = snap(board.net, i);
+    set({ center, params: { ...get().params, rotation } });
+    return;
+  }
+  if (get().zone.length) {
+    const zone = get().zone;
+    if (board.net[i] && i !== zone[0])
+      set({
+        zone: zone.includes(i) ? zone.filter((a) => a !== i) : [...zone, i],
+      });
+    return;
+  }
+  if (get().brush && t === 2) {
+    let edges = board.net[i],
+      speed = get().brush;
+    if (edges?.some((a) => a.speed !== speed))
+      change({ ...board.net, [i]: edges.map((a) => ({ ...a, speed })) }, 0);
+    return;
+  }
+  if (t === 1) {
+    if (road === 14) return set({ path: [i] });
+    if (board.w.t[i] === 7) return notify("Espacio protegido");
+    if (!path.length || (!drag && path.length > 1)) return set({ path: [i] });
+    if (path.includes(i))
+      return set({ path: path.slice(0, path.indexOf(i) + 1) });
+    let p = plan(board.w, path.at(-1)!, i, road, cheap);
+    if (!p.length) return notify("Sin trazado viable");
+    set({ path: [...path, ...p.slice(1)] });
+  } else {
+    let level = [0, 1, 2].find((k) => board.net[i + k * layer]) ?? 0;
+    set({ cell: i, index: 0, level });
+  }
+}
+function controls() {
+  let p = new Map<number, PointerEvent>(),
+    last = -1,
+    moved = false,
+    span = 0;
+  let el = board.app.canvas;
+  el.onpointerdown = (e) => {
+    if (get().home) return;
+    el.setPointerCapture(e.pointerId);
+    p.set(e.pointerId, e);
+    moved = false;
+    last = board.point(e.clientX, e.clientY);
+    span = 0;
+    if (get().tool === 6 && get().batch.mode === 1)
+      set({ batch: { ...get().batch, anchor: -1 } });
+  };
+  el.onpointermove = (e) => {
+    let old = p.get(e.pointerId);
+    if (!old) return;
+    let dx = e.clientX - old.clientX,
+      dy = e.clientY - old.clientY;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    p.set(e.pointerId, e);
+    moved = true;
+    if (p.size === 2) {
+      let [a, b] = Array.from(p.values()),
+        d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (span)
+        board.zoom(
+          d / span,
+          (a.clientX + b.clientX) / 2,
+          (a.clientY + b.clientY) / 2,
+        );
+      span = d;
+    } else if (get().tool === 6 && get().batch.mode === 1 && e.buttons === 1) {
+      const i = board.point(e.clientX, e.clientY);
+      if (i !== last) {
+        if (get().batch.anchor < 0) select(last);
+        const steps = Math.ceil((Math.hypot(dx, dy) * 2) / board.z);
+        let previous = last;
+        for (let k = 1; k <= steps; k++) {
+          const cell = board.point(
+            old.clientX + (dx * k) / steps,
+            old.clientY + (dy * k) / steps,
+          );
+          if (cell !== previous && board.net[cell + get().batch.level * layer])
+            select(cell, true);
+          previous = cell;
+        }
+        last = i;
+      }
+    } else if ((get().tool === 1 || get().brush) && e.buttons === 1) {
+      let i = board.point(e.clientX, e.clientY);
+      if (i !== last) {
+        if (!get().path.length) select(last);
+        select(i, true);
+        last = i;
+      }
+    } else board.pan(dx, dy);
+  };
+  el.onpointerup = (e) => {
+    if (p.has(e.pointerId) && !moved) {
+      const ev = get().state.ops.incidents.find((a) => {
+        let [x, y] = xy(a.i),
+          [b, d] = xy(a.j);
+        return (
+          Math.hypot(
+            ((x + b) / 2 - board.left) * board.z - e.clientX,
+            ((y + d) / 2 - board.top) * board.z - e.clientY,
+          ) < 14
+        );
+      });
+      if (ev) {
+        tool(4);
+        set({
+          cell: ev.i % layer,
+          level: Math.floor(ev.i / layer),
+          index: Math.max(
+            0,
+            board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
+          ),
+        });
+      } else select(last);
+    }
+    p.delete(e.pointerId);
+  };
+  el.onpointercancel = (e) => p.delete(e.pointerId);
+  el.oncontextmenu = (e) => e.preventDefault();
+  el.onwheel = (e) => {
+    e.preventDefault();
+    if (!get().home)
+      board.zoom(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+  };
+  window.onkeydown = (e) => {
+    if (
+      get().home ||
+      get().modal ||
+      get().pending ||
+      e.target instanceof HTMLInputElement
+    )
+      return;
+    if (e.key === "Escape") tool(0);
+    if (e.key === " ") speed(get().speed ? 0 : 1);
+    if (e.key === "z") undo(e.shiftKey);
+    if (e.key === "r") tool(1);
+    if (e.key === "i") tool(4);
+  };
+  setInterval(() => {
+    if (!get().home) worker.postMessage({ save: true });
+  }, 10000);
+  document.onvisibilitychange = () => {
+    if (!get().home)
+      worker.postMessage({
+        save: true,
+        speed: document.hidden || get().modal ? 0 : get().speed,
+      });
+  };
+}
+function speed(speed: number) {
+  set({ speed });
+  worker.postMessage({ speed });
+}
+function Menu() {
+  let { settings: s, seed } = use();
+  return (
+    <>
+      <div className="top">
+        <button title="Sonido" onClick={() => settings({ sound: !s.sound })}>
+          {s.sound ? <Volume2 /> : <VolumeX />}
+        </button>
+        <button title="Ajustes" onClick={() => modal("settings")}>
+          <Settings />
+        </button>
+      </div>
+      <main>
+        <div className="brand">
+          <img src="/mark.svg" />
+          Hex<span>Way</span>
+        </div>
+        <p className="subtitle">Simulador regional de tráfico</p>
+        {[
+          [Trophy, "Nuevo desafío", "challenge"],
+          [Infinite, "Modo libre", "free"],
+          [Play, "Continuar partida", "load"],
+        ].map(([Icon, label, key]: any, i) => (
+          <button
+            key={key}
+            className={"menu m" + i}
+            onClick={() => {
+              if (i < 2) set({ free: i === 1, seed: 0 });
+              modal(key);
+            }}
+          >
+            <Icon />
+            {label}
+            <ChevronRight />
+          </button>
+        ))}
+        <button className="settings" onClick={() => modal("settings")}>
+          <Settings size={19} />
+          Ajustes
+        </button>
+      </main>
+      <button className="region" onClick={() => demo(seed === 0 ? 73 : 0)}>
+        <MapIcon size={18} />
+        {seed === 0 ? "Valle Esmeralda" : "Sierra Norte"}
+        <Shuffle size={17} />
+      </button>
+    </>
+  );
+}
+function Dialog() {
+  let { modal: m, seed, n, settings: s, free, demand } = use(),
+    [saved, list] = useState<Save[]>([]);
+  useEffect(() => {
+    if (m === "load")
+      games()
+        .then(list)
+        .catch(() => notify("Error de lectura"));
+  }, [m]);
+  if (!m) return null;
+  let config = m === "settings",
+    load = m === "load",
+    lost = m === "lost";
+  return (
+    <div className="shade">
+      <section className="dialog">
+        <header>
+          {config
+            ? "Ajustes"
+            : load
+              ? "Continuar partida"
+              : lost
+                ? "Fin de la partida"
+                : free
+                  ? "Modo libre"
+                  : "Nuevo desafío"}
+          {!lost && (
+            <button onClick={() => modal()}>
+              <X />
+            </button>
+          )}
+        </header>
+        {lost ? (
+          <>
+            <p>La región no se recuperó tras {cfg.grace} semanas.</p>
+            <button onClick={() => demo()}>Volver al menú</button>
+          </>
+        ) : config ? (
+          <>
+            {[
+              ["sound", "Sonido"],
+              ["grid", "Cuadrícula"],
+              ["animate", "Interpolar movimiento"],
+            ].map(([k, l]) => (
+              <label key={k}>
+                {l}
+                <input
+                  type="checkbox"
+                  checked={s[k]}
+                  onChange={() => settings({ [k]: !s[k] })}
+                />
+              </label>
+            ))}
+            <label>
+              Detalle alto
+              <input
+                type="checkbox"
+                checked={s.quality === 2}
+                onChange={() => settings({ quality: 3 - s.quality })}
+              />
+            </label>
+            {!get().home && (
+              <Environment o={get().state.ops} free={free} send={send} />
+            )}
+            {!get().home && free && (
+              <label>
+                Demanda ×{demand}
+                <input
+                  type="range"
+                  min="0"
+                  max="10"
+                  step=".5"
+                  value={demand}
+                  onChange={(e) => {
+                    let demand = +e.target.value;
+                    set({ demand });
+                    worker.postMessage({ demand });
+                  }}
+                />
+              </label>
+            )}
+          </>
+        ) : load ? (
+          <>
+            {!saved.length && (
+              <p>No hay partidas guardadas en este dispositivo.</p>
+            )}
+            {saved.map((a) => (
+              <button
+                className="menu"
+                key={a.id}
+                onClick={() => {
+                  let w = generate(a.seed, a.n);
+                  w.cities = a.cities;
+                  run(w, a.net, false, a);
+                }}
+              >
+                <Disk />
+                {a.free ? "Libre" : "Desafío"} · S{a.state.week} · #{a.seed}
+                <ChevronRight />
+              </button>
+            ))}
+          </>
+        ) : (
+          <>
+            <p>
+              {free
+                ? "Construye sin límite de presupuesto y ajusta la demanda."
+                : "Conecta ciudades con 10.000 monedas. Cumple metas semanales y evita tres semanas consecutivas en crisis."}
+            </p>
+            <b>Tamaño de la región</b>
+            <div className="row">
+              {["Mediano", "Grande", "Enorme"].map((l, i) => (
+                <button
+                  key={l}
+                  className={n === 128 + 64 * i ? "active" : ""}
+                  onClick={() => set({ n: 128 + 64 * i })}
+                >
+                  {l}
+                  <small>
+                    {128 + 64 * i} × {128 + 64 * i}
+                  </small>
+                </button>
+              ))}
+            </div>
+            <label>
+              Semilla
+              <input
+                type="number"
+                value={seed}
+                onChange={(e) =>
+                  set({ seed: Math.abs(Math.trunc(+e.target.value)) % 1000000 })
+                }
+              />
+              <button
+                onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}
+              >
+                <Shuffle />
+              </button>
+            </label>
+            <button
+              className="menu m0"
+              onClick={() => run(generate(seed, n), {}, false)}
+            >
+              Comenzar partida
+              <ArrowRight />
+            </button>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+function Roads() {
+  let { road, cheap, path, free, state } = use(),
+    w = board.w,
+    b = build(w, board.net, path, road);
+  const [profile, profileIndex] = useState(0);
+  const profiles = [
+    [1, 1],
+    [2, 1],
+    [1, 2],
+    [2, 2],
+  ];
+  const [outbound, inbound] = profiles[profile];
+  if (road === 5 && profile && path.length > 1) {
+    const plan = updatePair(
+      b.next,
+      path.slice(1).map((j, k) => [path[k], j]),
+      { lanes: outbound, rev: false, passing: true },
+      { lanes: inbound, rev: false, passing: true },
+    );
+    b.next = plan.next;
+    b.total += plan.total;
+  }
+  const [category, group] = useState(0),
+    [size, resize] = useState(1),
+    [count, resizeLanes] = useState(1),
+    circle = ring(board.net, path[0], count, size);
+  return (
+    <section className="roads">
+      <header>
+        {names[road]}
+        {road === 5 && (
+          <button
+            title="Cambiar carriles por sentido"
+            className="profile"
+            onClick={() => profileIndex((profile + 1) % profiles.length)}
+          >
+            {outbound}+{inbound}
+          </button>
+        )}
+        {road === 6 && <small>2+2 · Acceso por rampa</small>}
+        <button onClick={() => tool(0)}>
+          <X />
+        </button>
+      </header>
+      <div className="categories">
+        <button disabled={!free && !state.wins} onClick={() => tool(7)}>
+          Enlaces de autovía
+        </button>
+        {["Red", "Urbana", "Obras"].map((l, k) => (
+          <button
+            key={k}
+            className={category === k ? "chosen" : ""}
+            onClick={() => {
+              group(k);
+              set({ road: [5, 0, 11][k], path: [] });
+            }}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      <div
+        className="cards"
+        onWheel={(e) => (e.currentTarget.scrollLeft += e.deltaY)}
+      >
+        {names.map(
+          (l, i) =>
+            (category === 0
+              ? [5, 3, 6, 14, 15]
+              : category === 1
+                ? [0, 1, 2, 4, 7, 8, 9, 10]
+                : [11, 12, 13, 14, 15]
+            ).includes(i) && (
+              <button
+                key={l}
+                className={road === i ? "active" : ""}
+                disabled={!free && !state.wins && [6, 12, 13].includes(i)}
+                onClick={() =>
+                  set({
+                    road: i,
+                    path:
+                      i === 14 || road === 14
+                        ? []
+                        : cheap && path.length > 1
+                          ? plan(w, path[0], path.at(-1)!, i, true)
+                          : path,
+                  })
+                }
+              >
+                {i === 14 ? (
+                  <CirclePreview diameter={size} lanes={count} />
+                ) : (
+                  <svg width="66" height="27" viewBox="0 0 66 27">
+                    <path
+                      d="M0 22Q29 22 33 14T66 6"
+                      stroke={
+                        i === 9 ? "#0c9d6c" : i === 8 ? "#dca574" : "#44586b"
+                      }
+                      strokeWidth={8 + 3 * cfg.lanes[i]}
+                      fill="none"
+                    />
+                    <path
+                      d="M0 22Q29 22 33 14T66 6"
+                      stroke="#fff"
+                      strokeWidth="1.5"
+                      strokeDasharray="5 4"
+                      fill="none"
+                    />
+                  </svg>
+                )}
+                {l}
+                <small>
+                  {cfg.price[i]} / {i === 14 ? "nodo" : "hex"}
+                </small>
+              </button>
+            ),
+        )}
+      </div>
+      {road === 14 ? (
+        <div className="row">
+          <button onClick={() => resizeLanes(3 - count)}>
+            {count} carril{count > 1 ? "es" : ""}
+          </button>
+          <button onClick={() => resize(3 - size)}>
+            {size === 1 ? "Compacta" : "Grande"}
+          </button>
+          {!path.length ? (
+            <small>Toca un cruce</small>
+          ) : circle.error ? (
+            <small>{circle.error}</small>
+          ) : (
+            <button
+              className="active"
+              onClick={() => change(circle.next, circle.total)}
+            >
+              Crear · {circle.total}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="row">
+          <button
+            onClick={() =>
+              set({
+                cheap: !cheap,
+                path:
+                  path.length > 1
+                    ? plan(w, path[0], path.at(-1)!, road, !cheap)
+                    : path,
+              })
+            }
+          >
+            {cheap ? "Menor coste" : "Directa"}
+          </button>
+          {path.length > 1 ? (
+            <>
+              <small>
+                {((path.length - 1) * cfg.km).toFixed(1)} km ·{" "}
+                {Math.round(b.time)} s · {b.special} obras
+                <br />
+                {upkeep(b.next) - upkeep(board.net)} / semana
+              </small>
+              <button onClick={() => set({ path: [] })}>
+                <X />
+              </button>
+              <button
+                className="active"
+                onClick={() => change(b.next, b.total)}
+              >
+                <Check />
+                {fmt(b.total)}
+              </button>
+            </>
+          ) : (
+            <small>
+              {path.length
+                ? "Toca el destino"
+                : "Arrastra o toca el inicio y el destino"}
+            </small>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+function Inspector() {
+  let { cell, level, index, tool: t } = use(),
+    i = cell + level * layer,
+    net = board.net,
+    edges = net[i] ?? [],
+    e = edges[index],
+    town = board.w.cities.find((a) => a.i === cell);
+  let [all, batch] = useState(false);
+  function patch(p: Partial<Rules>) {
+    let next = { ...net },
+      price = 0;
+    if (p.type !== undefined && p.type !== e.type)
+      return notify("Sustituye el tipo desde Carreteras.");
+    if (p.sidewalk !== undefined && e.type !== 8)
+      p.mask = p.sidewalk ? e.mask | 32 : e.mask & ~32;
+    next[i] = edges.map((a) => {
+      let shared =
+        p.auto !== undefined || p.green !== undefined || p.red !== undefined;
+      if (!all && a !== e && !shared) return a;
+
+      let b = {
+          ...a,
+          ...(!all && a !== e && shared
+            ? {
+                auto: p.auto ?? a.auto,
+                green: p.green ?? a.green,
+                red: p.red ?? a.red,
+              }
+            : p),
+        },
+        cost =
+          (b.cross && !a.cross ? cfg.walk : 0) +
+          (b.rule === 3 && a.rule !== 3 ? cfg.signal : 0) +
+          Math.max(0, b.lanes - a.lanes) * cfg.extra;
+      price += cost;
+      b.paid += cost;
+      return b;
+    });
+    preview(next, price);
+  }
+  let refund = Math.floor(
+    cfg.refund *
+      edges.reduce(
+        (s, a) => s + a.paid + (net[a.to]?.find((f) => f.to === i)?.paid ?? 0),
+        0,
+      ),
+  );
+  return (
+    <section className="inspector">
+      <header>
+        {town?.name ?? terrain[board.w.t[cell]]} · {col(cell)}, {Y(cell)}
+        <button onClick={() => set({ cell: -1 })}>
+          <X />
+        </button>
+      </header>
+      {town && (
+        <p>
+          {
+            [
+              "Residencial",
+              "Comercial",
+              "Industrial",
+              "Educación y salud",
+              "Logística",
+            ][town.type]
+          }{" "}
+          · {fmt(town.pop)} hab.
+        </p>
+      )}
+      <div className="row">
+        {["Superficie", "Túnel", "Elevada"].map(
+          (l, k) =>
+            net[cell + layer * k] && (
+              <button
+                key={l}
+                className={level === k ? "active" : ""}
+                onClick={() => set({ level: k, index: 0 })}
+              >
+                {l}
+              </button>
+            ),
+        )}
+      </div>
+      {!e ? (
+        <button
+          onClick={() => {
+            tool(1);
+            select(cell);
+          }}
+        >
+          Iniciar carretera aquí
+        </button>
+      ) : t === 3 ? (
+        <button
+          className="danger"
+          onClick={() => {
+            let next = { ...net };
+            delete next[i];
+            for (let a of edges) {
+              next[a.to] = net[a.to].filter((f) => f.to !== i);
+              if (!next[a.to].length) delete next[a.to];
+            }
+            change(next, -refund);
+            set({ cell: -1 });
+          }}
+        >
+          Demoler · recuperar {refund}
+        </button>
+      ) : (
+        <>
+          <div className="diagram">
+            <svg width="144" height="144">
+              <polygon
+                points="72,8 127,40 127,104 72,136 17,104 17,40"
+                fill="#d5efbe"
+              />
+              {edges.map((a, k) => {
+                let r = (side(i, a.to) * Math.PI) / 3;
+                return (
+                  <path
+                    key={k}
+                    onClick={() => set({ index: k })}
+                    d={"M72 72l" + Math.cos(r) * 53 + " " + Math.sin(r) * 53}
+                    stroke={k === index ? "#109965" : "#48596a"}
+                    strokeWidth="19"
+                    strokeLinecap="round"
+                    cursor="pointer"
+                  />
+                );
+              })}
+            </svg>
+            <div>
+              {names[e.type]}
+              {e.aux === 1
+                ? " · Incorporación"
+                : e.aux === -1
+                  ? " · Salida"
+                  : ""}
+              <br />
+              Salida {["E", "SE", "SO", "O", "NO", "NE"][side(i, e.to)]}
+              <br />
+              <button
+                onClick={() =>
+                  set({
+                    cell: e.to % layer,
+                    level: Math.floor(e.to / layer),
+                    index: net[e.to].findIndex((a) => a.to === i),
+                  })
+                }
+              >
+                Ver entrada
+              </button>
+            </div>
+          </div>
+          <Advanced
+            key={i + "-" + e.to}
+            i={i}
+            e={e}
+            net={net}
+            o={get().state.ops}
+            t={get().state.time}
+            free={game.free}
+            send={send}
+            preview={preview}
+            zone={() => set({ zone: [i], zmask: e.zone, delivery: e.delivery })}
+          />
+          <label>
+            Todos los ramales
+            <input type="checkbox" checked={all} onChange={() => batch(!all)} />
+          </label>
+          <div className="row">
+            <button
+              onClick={() => {
+                clipboard = Object.fromEntries(
+                  Object.keys(defaults(0))
+                    .filter(
+                      (k) =>
+                        ![
+                          "type",
+                          "aux",
+                          "ring",
+                          "diameter",
+                          "zone",
+                          "rev",
+                          "forward",
+                          "startHour",
+                          "endHour",
+                          "panel",
+                          "passing",
+                          "delivery",
+                        ].includes(k),
+                    )
+                    .map((k) => [k, e[k as keyof Rules]]),
+                ) as Rules;
+                notify("Configuración copiada");
+              }}
+            >
+              Copiar
+            </button>
+            <button
+              onClick={() =>
+                clipboard ? patch(clipboard) : notify("Copia un ramal primero")
+              }
+            >
+              Pegar
+            </button>
+          </div>
+          {(["lanes", "speed"] as const).map((k, j) => (
+            <label key={k}>
+              {j ? "Límite (km/h)" : "Carriles de salida"} · {e[k]}
+              <input
+                type="range"
+                disabled={!j && (e.type === 6 || e.rev)}
+                min={j ? 5 : e.type === 5 ? 1 : 0}
+                max={j ? 130 : [5, 6].includes(e.type) ? 2 : 4}
+                step={j ? 5 : 1}
+                value={e[k]}
+                onChange={(a) => patch({ [k]: +a.target.value })}
+              />
+            </label>
+          ))}
+          <div className="row">
+            {["Libre", "STOP", "Ceda", "Semáforo"].map((l, k) => (
+              <button
+                key={l}
+                className={e.rule === k ? "active" : ""}
+                onClick={() =>
+                  patch({
+                    rule: k,
+                    auto: edges[0].auto,
+                    green: edges[0].green,
+                    red: edges[0].red,
+                  })
+                }
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          {e.rule === 3 && (
+            <>
+              <label>
+                Fases automáticas
+                <input
+                  type="checkbox"
+                  checked={e.auto}
+                  onChange={() => patch({ auto: !e.auto })}
+                />
+              </label>
+              {!e.auto &&
+                (["green", "red"] as const).map((k, j) => (
+                  <label key={k}>
+                    {j ? "Todo rojo" : "Verde"} {e[k]} s
+                    <input
+                      type="range"
+                      min="1"
+                      max="30"
+                      value={e[k]}
+                      onChange={(a) => patch({ [k]: +a.target.value })}
+                    />
+                  </label>
+                ))}
+            </>
+          )}
+          {(
+            [
+              "access",
+              "parking",
+              "cross",
+              "bump",
+              "median",
+              "radar",
+              "barrier",
+              "overpass",
+              "turn",
+              "sidewalk",
+            ] as const
+          ).map((k, j) => (
+            <label key={k}>
+              {
+                [
+                  "Acceso local",
+                  "Aparcamiento",
+                  "Paso de peatones",
+                  "Badén",
+                  "Mediana",
+                  "Radar · margen del 8 %",
+                  "Barrera de acceso",
+                  "Paso a desnivel",
+                  "Carril de giro (2+ carriles)",
+                  "Aceras",
+                ][j]
+              }
+              <input
+                type="checkbox"
+                checked={e[k]}
+                onChange={() => patch({ [k]: !e[k] })}
+              />
+            </label>
+          ))}
+          <b>Vehículos admitidos</b>
+          <div className="row wrap">
+            {vehicles
+              .slice(0, e.type === 8 || e.sidewalk ? 6 : 5)
+              .map((l, k) => (
+                <button
+                  key={l}
+                  className={e.mask & (1 << k) ? "active" : ""}
+                  onClick={() => patch({ mask: e.mask ^ (1 << k) })}
+                >
+                  {l}
+                </button>
+              ))}
+          </div>
+          <b>Primer carril exclusivo</b>
+          <div className="row wrap">
+            {vehicles.slice(0, 5).map((l, k) => (
+              <button
+                key={l}
+                className={e.exclusive === k ? "active" : ""}
+                onClick={() => patch({ exclusive: e.exclusive === k ? -1 : k })}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <b>Giros permitidos al entrar por este lado</b>
+          <div className="row wrap">
+            {edges.map((a) => {
+              let k = side(i, a.to);
+              return (
+                <button
+                  key={k}
+                  className={e.ban & (1 << k) ? "" : "active"}
+                  onClick={() => patch({ ban: e.ban ^ (1 << k) })}
+                >
+                  {a === e
+                    ? "Cambio de sentido"
+                    : ["E", "SE", "SO", "O", "NO", "NE"][k]}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+function Mini() {
+  let { revision, state } = use(),
+    w = board.w;
+  let ref = React.useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let c = ref.current!.getContext("2d")!;
+    for (let y = 0; y < w.n; y++)
+      for (let x = 0; x < w.n; x++) {
+        c.fillStyle = [
+          "#b5df8d",
+          "#60b87c",
+          "#c9ce87",
+          "#908e79",
+          "#42b9eb",
+          "#42b9eb",
+          "#86ccc5",
+          "#49875d",
+        ][w.t[y * 512 + x]];
+        c.fillRect(x, y, 1, 1);
+      }
+    c.fillStyle = "#28384a";
+    Object.keys(board.net).forEach((i) => c.fillRect(col(+i), Y(+i), 2, 2));
+    w.cities.forEach((a) => {
+      c.fillStyle = colors[a.type];
+      c.beginPath();
+      c.arc(col(a.i), Y(a.i), w.n / 50, 0, 7);
+      c.fill();
+    });
+    c.fillStyle = "#e44732";
+    for (const ev of state.ops.incidents) {
+      c.beginPath();
+      c.arc(col(ev.i), Y(ev.i), w.n / 34, 0, 7);
+      c.fill();
+    }
+  }, [revision, w, state.ops.incidents.map((a) => a.id).join()]);
+  return (
+    <canvas
+      className="mini"
+      width={w.n}
+      height={w.n}
+      ref={ref}
+      onClick={(e) => {
+        let b = e.currentTarget.getBoundingClientRect();
+        board.x = (w.n * (e.clientX - b.left)) / b.width;
+        board.y = (0.866 * w.n * (e.clientY - b.top)) / b.height;
+        board.dirty = true;
+      }}
+    />
+  );
+}
+function Zone() {
+  const { zone, zmask, delivery } = use();
+  let net = { ...board.net },
+    cost = 0;
+  for (const i of zone) {
+    cost += cfg.zone;
+    net[i] = net[i].map((e, k) => ({
+      ...e,
+      zone: zmask,
+      delivery,
+      paid: e.paid + (k ? 0 : cfg.zone),
+    }));
+  }
+  return (
+    <section className="roads">
+      <header>
+        Zona · {zone.length} hexágonos
+        <button onClick={() => set({ zone: [] })}>
+          <X />
+        </button>
+      </header>
+      <small>
+        Toca las vías para añadir o quitar hexágonos. Emergencias siempre
+        autorizadas.
+      </small>
+      <div className="row wrap">
+        {["Sin límite", "Bajas emisiones", "Sin pesados"].map((l, k) => (
+          <button key={l} onClick={() => set({ zmask: [63, 56, 59][k] })}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="row wrap">
+        {vehicles.map((l, k) => (
+          <button
+            key={l}
+            className={zmask & (1 << k) ? "active" : ""}
+            onClick={() => set({ zmask: zmask ^ (1 << k) })}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      <label>
+        Permitir repartos
+        <input
+          type="checkbox"
+          checked={delivery}
+          onChange={() => set({ delivery: !delivery })}
+        />
+      </label>
+      <button
+        className="active"
+        onClick={() => {
+          if (!game.free && get().state.cash < cost)
+            return notify("Presupuesto insuficiente");
+          change(net, cost);
+          set({ zone: [] });
+        }}
+      >
+        Aplicar · {cost}
+      </button>
+    </section>
+  );
+}
+function Game() {
+  let { state: s, tool: t, cell, speed: v, free, mode, brush } = use(),
+    [fold, toggle] = useState(false),
+    w = board.w,
+    maint = upkeep(board.net),
+    pop = w.cities.reduce((n, a) => n + a.pop, 0);
+  const common = {
+    net: board.net,
+    budget: free ? Infinity : s.cash,
+    commit: change,
+    close: () => tool(0),
+    paint: (p: Preview | null) => {
+      board.preview = p;
+      board.overlay = true;
+    },
+  };
+  return (
+    <>
+      <div className="hud">
+        <button title="Guardar y salir" onClick={() => leave()}>
+          <House />
+        </button>
+        <span>
+          <Coins />
+          {free ? "∞" : fmt(s.cash)}
+        </span>
+        <span>
+          <CalendarDays />S{s.week} · {clock(s.time)}
+        </span>
+        <span>
+          <Users />
+          {fmt(pop)}
+        </span>
+        <span>{s.done} viajes</span>
+        <div className="row">
+          {[0, 1, 2, 4].map((a) => (
+            <button
+              key={a}
+              className={a === v ? "active" : ""}
+              onClick={() => speed(a)}
+            >
+              {a ? a + "×" : <Pause />}
+            </button>
+          ))}
+        </div>
+        <button title="Ajustes" onClick={() => modal("settings")}>
+          <Settings />
+        </button>
+      </div>
+      {!free && (
+        <section className="goal">
+          <button onClick={() => toggle(!fold)}>
+            <Target />
+            Semana {s.week} · {objective(s).value} / {s.target}
+          </button>
+          {!fold && (
+            <>
+              <progress max={s.target} value={objective(s).value} />
+              <small>
+                {s.wins === s.week
+                  ? "Subvención recibida"
+                  : objective(s).label + " · +1.500"}
+                {s.bad ? " · Crisis " + s.bad + "/3" : ""}
+              </small>
+              <details className="bonuses">
+                <summary>Retos opcionales · +{cfg.bonus}</summary>
+                {bonusNames.map((name, k) => (
+                  <small
+                    key={k}
+                    className={s.ops.goals.won.includes(k) ? "won" : ""}
+                  >
+                    {name}
+                    {[2, 6].includes(k) ? " (5)" : ""}
+                  </small>
+                ))}
+              </details>
+            </>
+          )}
+        </section>
+      )}
+      <div className="alerts">
+        {!!s.ops.weather && (
+          <span>
+            {s.ops.weather === 1 ? "Lluvia" : "Niebla"}{" "}
+            {s.ops.until ? Math.ceil(s.ops.until - s.time) + " s" : ""}
+          </span>
+        )}
+        {s.ops.incidents.map((ev) => (
+          <button
+            key={ev.id}
+            onClick={() => {
+              tool(4);
+              [board.x, board.y] = xy(ev.i);
+              board.dirty = true;
+              set({
+                cell: ev.i % layer,
+                level: Math.floor(ev.i / layer),
+                index: board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
+              });
+            }}
+          >
+            {titles[ev.kind]} · {Math.ceil(ev.end - s.time)} s
+          </button>
+        ))}
+      </div>
+      <div className="zoom">
+        <button onClick={() => board.zoom(1.3)}>
+          <Plus />
+        </button>
+        <button onClick={() => board.zoom(1 / 1.3)}>
+          <Minus />
+        </button>
+        <Mini />
+      </div>
+      <div className="dock">
+        {[
+          Hand,
+          Construction,
+          TrafficCone,
+          Trash2,
+          Search,
+          ChartColumn,
+          Undo2,
+          Redo2,
+          Waypoints,
+        ].map((Icon, k) => (
+          <button
+            key={k}
+            title={
+              [
+                "Navegar",
+                "Carreteras",
+                "Señales",
+                "Demoler",
+                "Inspector",
+                "Estadísticas",
+                "Deshacer",
+                "Rehacer",
+                "Editar tramos",
+              ][k]
+            }
+            className={(k === 8 ? t === 6 : k < 6 && t === k) ? "active" : ""}
+            onClick={() =>
+              k === 8
+                ? tool(t === 6 ? 0 : 6)
+                : k > 5
+                  ? undo(k === 7)
+                  : tool(t === k ? 0 : k)
+            }
+          >
+            <Icon />
+          </button>
+        ))}
+      </div>
+      {t === 7 ? (
+        <Catalog
+          {...common}
+          w={w}
+          center={get().center}
+          params={get().params}
+          setParams={(params) => set({ params })}
+          commit={(n, c) => {
+            change(n, c);
+            set({ center: -1 });
+          }}
+        />
+      ) : t === 6 ? (
+        <Batch
+          {...common}
+          ops={s.ops}
+          s={get().batch}
+          set={(batch) => set({ batch })}
+          work={(links, later) =>
+            worker.postMessage({ work: links, later, save: true })
+          }
+        />
+      ) : get().zone.length ? (
+        <Zone />
+      ) : t === 1 ? (
+        <Roads />
+      ) : t === 5 ? (
+        <section className="inspector">
+          <header>
+            Región
+            <button onClick={() => tool(0)}>
+              <X />
+            </button>
+          </header>
+          {Object.entries({
+            Puntuación: score(s, w),
+            "Viajes completados": s.done,
+            "Sin atender": s.miss,
+            "Duración media (s)": s.seconds / (s.done || 1),
+            "Vehículos activos": board.cars.length,
+            Ingresos: s.earned,
+            Gastos: s.spent,
+            "Mantenimiento semanal": maint,
+            "Previsión semanal":
+              cfg.income + 50 * s.served.length + cfg.fare * s.weekly - maint,
+          }).map(([l, a]) => (
+            <label key={l}>
+              {l}
+              <b>{fmt(a)}</b>
+            </label>
+          ))}
+          <b>Filtrar por vía</b>
+          <div className="row wrap">
+            {[
+              -1,
+              ...new Set(
+                Object.values(board.net).flatMap((es) => es.map((e) => e.type)),
+              ),
+            ].map((k) => (
+              <button
+                key={k}
+                className={get().filter === k ? "active" : ""}
+                onClick={() => {
+                  board.filter = k;
+                  set({ filter: k });
+                  board.overlay = true;
+                }}
+              >
+                {names[k] || "Todas"}
+              </button>
+            ))}
+          </div>
+          <div className="row wrap">
+            {[
+              "Normal",
+              "Densidad",
+              "Congestión",
+              "Lentitud",
+              "Colas",
+              "Demanda",
+              "Acceso",
+              "Costes",
+              "Sentidos",
+              "Accidentes",
+              "Desgaste",
+              "Zonas",
+            ].map((l, k) => (
+              <button
+                key={k}
+                className={mode === k ? "active" : ""}
+                onClick={() => {
+                  set({ mode: k });
+                  board.mode = k;
+                  board.overlay = true;
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : cell >= 0 ? (
+        <Inspector />
+      ) : t === 2 ? (
+        <div className="hint">
+          <small>
+            {brush
+              ? "Arrastra para pintar km/h"
+              : "Selecciona un tramo o pinta un límite"}
+          </small>
+          <div className="row">
+            {[0, 20, 30, 50, 70, 90, 120].map((a) => (
+              <button
+                key={a}
+                className={a === brush ? "active" : ""}
+                onClick={() => set({ brush: a })}
+              >
+                {a || "Ver"}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        t > 1 && <div className="hint">Selecciona un tramo de carretera</div>
+      )}
+    </>
+  );
+}
+function App() {
+  let a = use();
+  board.zone = a.zone;
+  board.path = a.path;
+  board.selected =
+    a.tool === 6 ? a.batch.anchor : a.tool === 7 ? a.center : a.cell;
+  board.overlay = true;
+  return (
+    <div
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button")) click();
+      }}
+    >
+      {a.home ? <Menu /> : <Game />}
+      <Dialog />
+      {a.pending && (
+        <div className="shade">
+          <section className="dialog">
+            <header>Confirmar modificación</header>
+            <p>Inversión · {a.pending.cost} monedas</p>
+            <p>
+              Cambio semanal · {upkeep(a.pending.net) - upkeep(board.net)}{" "}
+              monedas
+            </p>
+            <div className="row">
+              <button onClick={() => set({ pending: null })}>Cancelar</button>
+              <button
+                className="active"
+                onClick={() => {
+                  change(a.pending!.net, a.pending!.cost);
+                  set({ pending: null });
+                }}
+              >
+                Confirmar
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {a.msg && <div className="msg">{a.msg}</div>}
+    </div>
+  );
+}
+async function start() {
+  await document.fonts.load('900 14px "Nunito Sans Variable"');
+  await board.init(document.body);
+  controls();
+  demo();
+  settings({});
+  createRoot(document.getElementById("root")!).render(<App />);
+}
+start();

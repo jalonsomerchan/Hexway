@@ -1,0 +1,55 @@
+# HexWay
+
+Simulador regional en español. Usa Node 24, npm y Chrome para reproducir las pruebas de navegador.
+
+## Jugar
+
+Ejecuta `npm ci` y `npm run dev`. Abre la dirección de Vite. El menú muestra una red de demostración independiente de las partidas. Elige Desafío o Libre, tamaño y semilla. Cada partida nueva se guarda por separado en IndexedDB bajo el origen del navegador.
+
+- Abre Carreteras con R. Une dos puntos de color situados en el centro de ciudades. Puedes tocar inicio y destino o arrastrar. Retrocede por el trazado para recortarlo. La rueda desplaza el catálogo de vías.
+- Alterna Directa y Menor coste antes de confirmar. La distancia y el tiempo se estiman sin tráfico. Las vías sobre agua incorporan el coste de puente. Para un cruce a distinto nivel coloca los extremos de la vía elevada o del túnel en superficie, dejando el cruce en el interior.
+- Usa la mano para desplazarte, la rueda o dos dedos para ampliar. El minimapa permite saltar de zona. Esc vuelve a navegación. Z deshace, Mayús+Z rehace y Espacio pausa.
+- Abre el inspector con I. Pulsa un ramal del esquema para editar su salida. Ver entrada lleva al ramal inverso. Cero carriles bloquea la dirección. Los giros se configuran para quienes llegan desde el lado seleccionado. Los semáforos alternan tres ejes con intervalos de todo rojo.
+- En Señales elige una velocidad para pintar límites arrastrando. En Estadísticas selecciona una capa. Demanda indica orígenes con solicitudes fallidas durante la semana. Acceso indica ciudades que ya participaron en viajes completados esa semana.
+- El botón de casa guarda y vuelve al menú. Hay guardado periódico y tras editar. El modo libre permite ajustar demanda en Ajustes.
+- Para uso sin conexión, sirve `dist` por HTTPS o localhost después de compilar. Carga una vez con conexión para registrar el service worker. El servidor de desarrollo no registra el service worker.
+
+## Curvas, adelantamientos y enlaces
+
+- En **Carreteras → Enlaces de autovía**, escoge una de las ocho tarjetas y toca el mapa. Si hay autovía a dos celdas o menos, se toma su orientación. Usa el giro de 60°, la inversión y los tamaños S, M y L. El verde identifica los tramos del trazado, el ámbar las sustituciones y el rojo los conflictos. El precio de tarjeta es orientativo. El botón de confirmación muestra el coste de la intervención real en el terreno elegido. Deshacer y rehacer tratan el enlace como una operación. Los ramales se editan después con el inspector normal.
+- En **Editar tramos** (última herramienta de la barra), elige inicio y fin, arrastra el pincel o selecciona una carretera continua. Si aparecen alternativas, pulsa Ruta para cambiar de recorrido. Las flechas muestran el sentido de ida. Alterna + y − para añadir o quitar vías y usa el botón de nivel para acceder a puentes elevados y túneles. La vista previa muestra hasta seis rutas candidatas. Confirma la propiedad elegida para toda la selección. Las reparaciones se encargan al sistema de obras.
+- La línea discontinua permite adelantar cuando hay suficiente recorrido disponible. La maniobra usa el carril contiguo o reserva temporalmente espacio en sentido contrario. El conductor considera el perfil de ambos vehículos, las restricciones, la ocupación y el tiempo para regresar. Se usan índices por tramo y carril, no una comparación de todos los pares.
+- Los perfiles de velocidad, aceleración, frenada y longitud están en `config.ts`. El orden de los cuatro primeros perfiles es coche, furgoneta, camión y autobús. Los límites de vía convencional son 90, 80, 70 y 75 km/h y en autovía 120, 110, 90 y 100 km/h. Se añade una variación individual determinista de hasta un 3,5 % por debajo de estos límites.
+- `geometry.ts` comparte arcos tangentes, suavizado de pasos alternos y desplazamientos laterales entre el trazado y los vehículos. `paving.ts` genera las bandas de asfalto, arcenes y marcas de las texturas de sector. `passing.ts` evalúa adelantamientos, `interchanges.ts` genera y valida los enlaces y `batch.ts` calcula la selección y sus cambios. Los nuevos controles están en `tools-ui.tsx`.
+
+## Tráfico avanzado
+
+- **Construcción.** En Red, selecciona Convencional y pulsa 1+1 para alternar el perfil de ida y vuelta. El primer número sigue el trazado. Los perfiles ampliados incluyen línea discontinua. Autovía exige 2+2 con mediana. Conecta otros tipos mediante Rampa en el sentido del trazado. Usa dos rampas para un acceso bidireccional. Los cruces a distinto nivel conservan nodos separados.
+- **Rotondas.** Elige Rotonda y toca una unión de dos o más ramales. Cambia diámetro y carriles, comprueba el importe y confirma. Para modificarla o quitarla vuelve a seleccionarla en el inspector.
+- **Carriles.** Elige un ramal en el inspector y abre Carriles y adelantamiento. Tramo completo sigue la misma vía hasta los cruces, cambios de tipo o rotondas. Las salidas de carril se refieren al siguiente hexágono. La línea discontinua permite maniobras condicionadas por la ocupación. El reversible en convencionales crea un carril central y usa una franja diaria. Durante el cambio se cierra el acceso hasta que esté vacío.
+- **Incidencias.** En Libre, abre Provocar accidente y selecciona la gravedad. Toca el aviso del mapa o de la esquina superior para consultar el cierre, los servicios y la estimación. Los centros urbanos conectados actúan como bases. La asistencia acorta la duración del bloqueo. El plazo límite garantiza la reapertura incluso si no llega la grúa.
+- **Obras.** Elige el alcance en Conservación y obras. La programación nocturna empieza a medianoche. En Ajustes puedes activar el mantenimiento automático, cambiar la frecuencia meteorológica y, en Libre, fijar el tiempo.
+- **Información y zonas.** El panel automático evalúa hasta seis conexiones hasta el próximo cruce. El manual recomienda desvío. En Definir zona urbana toca hexágonos con carreteras, ajusta las categorías autorizadas y confirma. Los repartos son furgonetas. Las emergencias quedan exentas de los permisos de la zona.
+- **Medición.** Tráfico y estado muestra conteos por sentido, pasos del día y hasta siete días anteriores, espera acumulada y ocupación estimada a partir de los vehículos y la distancia de seguridad. Las muestras se actualizan cada segundo simulado. Las estadísticas regionales permiten filtrar por tipo de vía y elegir una capa.
+- **Partidas.** La versión 2 migra partidas antiguas en memoria y las guarda en el siguiente autoguardado. Normaliza las autovías y transforma conexiones antiguas incompatibles en accesos cortos. Los contadores nuevos empiezan a partir de la migración.
+
+## Código y comprobaciones
+
+`world.ts` contiene la geometría y la generación, `roads.ts` la construcción y las rutas dirigidas, `sim.ts` y `worker.ts` el tráfico, `economy.ts` la progresión, `art.ts` y `board.ts` las texturas y la escena de PixiJS, `main.tsx` los controles y la interfaz, `save.ts` la persistencia. Las reglas de carril y los cambios de sección están en `mobility.ts`, los sucesos y la telemetría en `operations.ts`, los retos en `challenges.ts`, las actualizaciones de partidas en `migration.ts` y los paneles en `advanced.tsx`. Los principales parámetros están en `config.ts`.
+
+| Comando | Cobertura |
+| --- | --- |
+| npm run lint | TypeScript estricto y variables locales sin usar |
+| npm test | Geometría, 60 semillas, conectividad, restricciones, fases, niveles, corte de red y prioridad |
+| npm run build | Compilación y generación de PWA |
+| npm run offline | Recarga sin red en Chrome y arranque de modo libre enorme sobre la compilación |
+| npm run smoke | Con el servidor de desarrollo en localhost:5173, construcción, saldo, guardado y recuperación en tres tamaños |
+| npm run advanced | Requiere el servidor de desarrollo. Prueba 2+2, marcas, accidente, lluvia, rotonda y persistencia en tres pantallas |
+| npm run expansion | Con el servidor de desarrollo, valida el diamante, la edición de tramos y deshacer/rehacer en las tres resoluciones |
+| npm run bench | Servidor aislado y Chrome sin interfaz. Escribe benchmark.json |
+
+## Alcance del modelo
+
+La demanda se agrega por ciudad según población y actividad. Las casas son modelos visuales. El crecimiento aumenta la población y el radio hasta un límite. Las rutas usan Dijkstra por conexión dirigida, con asignación de carril en las incorporaciones. Los peatones circulan por aceras y calles peatonales. Los cruces locales usan los pasos disponibles o atraviesan el tramo por su punto medio. Las rotondas reservan sectores angulares desde la entrada hasta la salida. Esta regla es conservadora incluso con dos carriles. Las incorporaciones usan una transición de velocidad en la rampa y selección de carril en el enlace. Las emergencias se despachan desde nodos urbanos. Las zonas de bajas emisiones autorizan por categoría, sin un registro de emisiones por matrícula. Las colas y la separación se modelan por carril, sin un motor de colisiones entre polígonos. Los retos de mejora son bonificaciones opcionales. La detección de alternativa busca un segundo recorrido sin tramos compartidos desde la primera ciudad conectada a otra de la red.
+
+El benchmark mide por separado el paso de simulación y el dibujo en un mapa 256 × 256 con vías paralelas sintéticas y 200 vehículos por vía. Usa 10 pasos de calentamiento y 50 de medida sin demanda adicional. Luego desplaza la cámara 90 fotogramas a 1280 × 800, con posiciones de tráfico fijas reenviadas en cada fotograma. cpuMs incluye preparación y envío de dibujo, sin sincronización explícita de GPU. heapMB mide el heap JS de Chrome, excluye memoria GPU y no representa el consumo total. No es una medición de juego simultáneo con recálculo de rutas ni de dispositivos móviles físicos.
