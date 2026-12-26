@@ -484,12 +484,7 @@ function controls() {
   };
   el.onpointerdown = (e) => {
     if (get().home) return;
-    if (
-      e.pointerType === "mouse" &&
-      e.button !== 0 &&
-      !(e.button === 2 && get().tool === 1)
-    )
-      return;
+    if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2) return;
     el.setPointerCapture(e.pointerId);
     const touch = e.pointerType !== "mouse";
     if (get().touchInput !== touch) set({ touchInput: touch });
@@ -499,7 +494,11 @@ function controls() {
       mouseButton = touch ? -1 : e.button;
       span = 0;
       last = board.point(e.clientX, e.clientY);
-      if (get().tool === 6 && get().batch.mode === 1)
+      if (
+        get().tool === 6 &&
+        get().batch.mode === 1 &&
+        (touch || e.button === 0)
+      )
         set({ batch: { ...get().batch, anchor: -1 } });
     }
     p.set(e.pointerId, e);
@@ -536,7 +535,19 @@ function controls() {
     } else if (multi || (get().tool === 1 && e.pointerType !== "mouse")) {
       // On phones/tablets a one-finger drag pans, even when building a road.
       board.pan(dx, dy);
-    } else if (get().tool === 6 && get().batch.mode === 1 && e.buttons === 1) {
+    } else if (
+      e.pointerType === "mouse" &&
+      mouseButton === 2 &&
+      e.buttons === 2
+    ) {
+      // The right mouse button always moves the camera, regardless of the active tool.
+      board.pan(dx, dy);
+    } else if (
+      get().tool === 6 &&
+      get().batch.mode === 1 &&
+      e.buttons === 1 &&
+      mouseButton !== 2
+    ) {
       const i = board.point(e.clientX, e.clientY);
       if (i !== last) {
         if (get().batch.anchor < 0) select(last);
@@ -556,9 +567,9 @@ function controls() {
     } else if (
       (get().tool === 1 &&
         e.pointerType === "mouse" &&
-        mouseButton === 2 &&
-        e.buttons === 2) ||
-      (get().tool === 2 && get().brush && e.buttons === 1)
+        mouseButton === 0 &&
+        e.buttons === 1) ||
+      (get().tool === 2 && get().brush && e.buttons === 1 && mouseButton !== 2)
     ) {
       let i = board.point(e.clientX, e.clientY);
       if (i !== last) {
@@ -583,14 +594,17 @@ function controls() {
       Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <
         (e.pointerType === "mouse" ? 4 : 9)
     ) {
-      // On mouse, only the right button can place a road. Left dragging
-      // (and a stationary left click while building) never changes the preview.
-      if (e.pointerType === "mouse" && get().tool === 1) {
-        if (mouseButton === 2 && e.button === 2) select(last);
+      // Right-clicking never selects, edits, paints or starts construction.
+      if (e.pointerType === "mouse" && (mouseButton !== 0 || e.button !== 0)) {
         release(e);
         return;
       }
-      if (e.pointerType === "mouse" && mouseButton !== 0) {
+      if (get().tool === 1) {
+        select(
+          e.pointerType === "mouse" ? last : board.point(e.clientX, e.clientY),
+          false,
+          e.pointerType !== "mouse",
+        );
         release(e);
         return;
       }
@@ -1054,7 +1068,9 @@ function Roads() {
             </button>
             {!path.length ? (
               <small>
-                {touchInput ? "Toca un cruce" : "Botón derecho: elige un cruce"}
+                {touchInput
+                  ? "Toca un cruce"
+                  : "Botón izquierdo: elige un cruce"}
               </small>
             ) : circle.error ? (
               <small>{circle.error}</small>
@@ -1111,8 +1127,8 @@ function Roads() {
                     ? "Toca el destino"
                     : "Toca inicio y destino · arrastra para mover el mapa"
                   : path.length
-                    ? "Botón derecho: destino · izquierdo: mover mapa"
-                    : "Botón derecho: construir · izquierdo: mover mapa"}
+                    ? "Botón izquierdo: destino · derecho: mover mapa"
+                    : "Botón izquierdo: construir · derecho: mover mapa"}
               </small>
             )}
           </div>

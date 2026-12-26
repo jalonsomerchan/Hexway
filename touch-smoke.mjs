@@ -163,43 +163,51 @@ try {
     );
     await page.close();
   }
-  // Mouse right-drag constructs; left-drag pans, including on hybrid devices.
+  // Mouse left-drag constructs; right-drag pans, including on hybrid devices.
   for (const hybrid of [false, true]) {
     const { page, errors } = await open(1360, 840, hybrid);
     let [x, y] = (await candidates(page))[0];
-    await page.mouse.click(x, y);
-    assert.match(await hint(page).innerText(), /Botón derecho: construir/);
+    await page.mouse.click(x, y, { button: "right" });
+    assert.match(await hint(page).innerText(), /Botón izquierdo: construir/);
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(x + 80, y, { steps: 10 });
+    await page.mouse.up({ button: "right" });
+    assert.equal(await bubble(page).count(), 0);
+    assert.match(await hint(page).innerText(), /Botón izquierdo: construir/);
+    [x, y] = (await candidates(page))[0];
     await page.mouse.move(x, y);
     await page.mouse.down({ button: "left" });
-    await page.mouse.move(x + 80, y, { steps: 10 });
+    await page.mouse.move(x + 110, y, { steps: 10 });
     await page.mouse.up({ button: "left" });
-    assert.equal(await bubble(page).count(), 0);
-    assert.match(await hint(page).innerText(), /Botón derecho: construir/);
+    await bubble(page).waitFor();
+    const before = await bubble(page).innerText();
+    const beforeBounds = await bubble(page).boundingBox();
     [x, y] = (await candidates(page))[0];
     await page.mouse.move(x, y);
     await page.mouse.down({ button: "right" });
-    await page.mouse.move(x + 110, y, { steps: 10 });
-    await page.mouse.up({ button: "right" });
-    await bubble(page).waitFor();
-    const before = await bubble(page).innerText();
-    [x, y] = (await candidates(page))[0];
-    await page.mouse.move(x, y);
-    await page.mouse.down({ button: "left" });
     await page.mouse.move(x + 45, y + 10, { steps: 10 });
-    await page.mouse.up({ button: "left" });
+    await page.mouse.up({ button: "right" });
     assert.equal(await bubble(page).innerText(), before);
+    await page.waitForTimeout(100);
+    const afterBounds = await bubble(page).boundingBox();
+    assert.ok(
+      Math.abs(afterBounds.x - beforeBounds.x) > 10 ||
+        Math.abs(afterBounds.y - beforeBounds.y) > 5,
+      "Right drag should move preview with camera",
+    );
     await bubble(page)
       .getByRole("button", { name: "Cancelar construcción" })
       .click();
     await bubble(page).waitFor({ state: "detached" });
     for (const [a, b] of await candidates(page)) {
-      await page.mouse.click(a, b, { button: "right" });
-      if ((await hint(page).innerText()).includes("Botón derecho: destino"))
+      await page.mouse.click(a, b, { button: "left" });
+      if ((await hint(page).innerText()).includes("Botón izquierdo: destino"))
         break;
     }
-    assert.match(await hint(page).innerText(), /Botón derecho: destino/);
+    assert.match(await hint(page).innerText(), /Botón izquierdo: destino/);
     for (const [a, b] of await candidates(page)) {
-      await page.mouse.click(a, b, { button: "right" });
+      await page.mouse.click(a, b, { button: "left" });
       if (await bubble(page).count()) break;
     }
     await bubble(page).waitFor();
@@ -207,6 +215,46 @@ try {
       .getByRole("button", { name: "Construir", exact: true })
       .click();
     await bubble(page).waitFor({ state: "detached" });
+    await page.evaluate(async () => {
+      const { Board } = await import("/board.ts");
+      const original = Board.prototype.pan;
+      window.__panCount = 0;
+      Board.prototype.pan = function (...args) {
+        window.__panCount++;
+        return original.apply(this, args);
+      };
+    });
+    for (const title of [
+      "Navegar",
+      "Señales",
+      "Demoler",
+      "Inspector",
+      "Estadísticas",
+      "Editar tramos",
+    ]) {
+      await page.getByTitle(title, { exact: true }).click();
+      const lastCount = await page.evaluate(() => window.__panCount);
+      [x, y] = (await candidates(page))[0];
+      await page.mouse.move(x, y);
+      await page.mouse.down({ button: "right" });
+      await page.mouse.move(x + 45, y + 10, { steps: 6 });
+      await page.mouse.up({ button: "right" });
+      assert.ok(
+        (await page.evaluate(() => window.__panCount)) > lastCount,
+        title + ": right drag must pan",
+      );
+    }
+    await page.getByTitle("Navegar", { exact: true }).click();
+    const lastCount = await page.evaluate(() => window.__panCount);
+    [x, y] = (await candidates(page))[0];
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.move(x + 45, y + 10, { steps: 6 });
+    await page.mouse.up({ button: "left" });
+    assert.ok(
+      (await page.evaluate(() => window.__panCount)) > lastCount,
+      "Navigation supports both buttons",
+    );
     assert.deepEqual(errors, []);
     console.log("ratón OK, híbrido:", hybrid);
     await page.close();

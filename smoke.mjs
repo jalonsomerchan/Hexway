@@ -40,8 +40,7 @@ try {
         innerHeight / 2 - 107 + (m * (b - y) * z) / 2,
       ]);
     });
-    for (let [x, y] of points)
-      await page.mouse.click(x, y, { button: "right" });
+    for (let [x, y] of points) await page.mouse.click(x, y, { button: "left" });
     await page.locator(".roads .active").last().click();
     await page.waitForTimeout(300);
     assert.ok(!(await page.locator(".hud").innerText()).includes("10.000"));
