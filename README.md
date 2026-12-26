@@ -6,7 +6,7 @@ Simulador regional en español. Usa Node 24, npm y Chrome para reproducir las pr
 
 Ejecuta `npm ci` y `npm run dev`. Abre la dirección de Vite. El menú muestra una red de demostración independiente de las partidas. Elige Desafío o Libre, tamaño y semilla. Cada partida nueva se guarda por separado en IndexedDB bajo el origen del navegador.
 
-- Abre Carreteras con R. Une dos puntos de color situados en el centro de ciudades. Puedes tocar inicio y destino o arrastrar. Retrocede por el trazado para recortarlo. La rueda desplaza el catálogo de vías.
+- Abre Carreteras con R. Une dos puntos de color situados en el centro de ciudades. Con ratón, arrastra con el botón derecho o marca inicio y destino con dos clics derechos; retrocede por el trazado para recortarlo. Con el izquierdo arrastra para mover el mapa. En pantallas táctiles, toca inicio y destino; arrastrar mueve el mapa. La rueda desplaza el catálogo de vías.
 - Alterna Directa y Menor coste antes de confirmar. La distancia y el tiempo se estiman sin tráfico. Las vías sobre agua incorporan el coste de puente. Para un cruce a distinto nivel coloca los extremos de la vía elevada o del túnel en superficie, dejando el cruce en el interior.
 - Usa la mano para desplazarte, la rueda o dos dedos para ampliar. El minimapa permite saltar de zona. Esc vuelve a navegación. Z deshace, Mayús+Z rehace y Espacio pausa.
 - Abre el inspector con I. Pulsa un ramal del esquema para editar su salida. Ver entrada lleva al ramal inverso. Cero carriles bloquea la dirección. Los giros se configuran para quienes llegan desde el lado seleccionado. Los semáforos alternan tres ejes con intervalos de todo rojo.

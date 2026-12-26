@@ -75,7 +75,8 @@ try {
         [second.px, second.py],
       ];
     });
-    for (const [x, y] of points) await page.mouse.click(x, y);
+    for (const [x, y] of points)
+      await page.mouse.click(x, y, { button: "right" });
     const bubble = page.getByRole("dialog", { name: "Confirmar construcción" });
     await bubble.waitFor();
     assert.match(await bubble.innerText(), /monedas.*km/s);
@@ -92,7 +93,8 @@ try {
       });
     await bubble.getByRole("button", { name: "Cancelar construcción" }).click();
     await bubble.waitFor({ state: "detached" });
-    for (const [x, y] of points) await page.mouse.click(x, y);
+    for (const [x, y] of points)
+      await page.mouse.click(x, y, { button: "right" });
     await bubble
       .getByRole("button", { name: "Construir", exact: true })
       .click();

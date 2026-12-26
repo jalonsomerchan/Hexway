@@ -40,7 +40,8 @@ try {
         innerHeight / 2 - 107 + (m * (b - y) * z) / 2,
       ]);
     });
-    for (let [x, y] of points) await page.mouse.click(x, y);
+    for (let [x, y] of points)
+      await page.mouse.click(x, y, { button: "right" });
     await page.locator(".roads .active").last().click();
     await page.waitForTimeout(300);
     await page.getByTitle("Inspector").click();
@@ -99,7 +100,7 @@ try {
         },
         { k, width, height },
       );
-      await page.mouse.click(px, py);
+      await page.mouse.click(px, py, { button: "right" });
       found = await page.getByText("Crear ·").isVisible();
     }
     await page.getByText("Crear ·").click();

@@ -163,17 +163,54 @@ try {
     );
     await page.close();
   }
-  // Mouse dragging still produces a pending road, even on a touch-capable laptop.
-  const { page, errors } = await open(1360, 840, false);
-  let [x, y] = (await candidates(page))[0];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 110, y, { steps: 10 });
-  await page.mouse.up();
-  await bubble(page).waitFor();
-  assert.deepEqual(errors, []);
-  console.log("ratón OK");
-  await page.close();
+  // Mouse right-drag constructs; left-drag pans, including on hybrid devices.
+  for (const hybrid of [false, true]) {
+    const { page, errors } = await open(1360, 840, hybrid);
+    let [x, y] = (await candidates(page))[0];
+    await page.mouse.click(x, y);
+    assert.match(await hint(page).innerText(), /Botón derecho: construir/);
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.move(x + 80, y, { steps: 10 });
+    await page.mouse.up({ button: "left" });
+    assert.equal(await bubble(page).count(), 0);
+    assert.match(await hint(page).innerText(), /Botón derecho: construir/);
+    [x, y] = (await candidates(page))[0];
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(x + 110, y, { steps: 10 });
+    await page.mouse.up({ button: "right" });
+    await bubble(page).waitFor();
+    const before = await bubble(page).innerText();
+    [x, y] = (await candidates(page))[0];
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.move(x + 45, y + 10, { steps: 10 });
+    await page.mouse.up({ button: "left" });
+    assert.equal(await bubble(page).innerText(), before);
+    await bubble(page)
+      .getByRole("button", { name: "Cancelar construcción" })
+      .click();
+    await bubble(page).waitFor({ state: "detached" });
+    for (const [a, b] of await candidates(page)) {
+      await page.mouse.click(a, b, { button: "right" });
+      if ((await hint(page).innerText()).includes("Botón derecho: destino"))
+        break;
+    }
+    assert.match(await hint(page).innerText(), /Botón derecho: destino/);
+    for (const [a, b] of await candidates(page)) {
+      await page.mouse.click(a, b, { button: "right" });
+      if (await bubble(page).count()) break;
+    }
+    await bubble(page).waitFor();
+    await bubble(page)
+      .getByRole("button", { name: "Construir", exact: true })
+      .click();
+    await bubble(page).waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    console.log("ratón OK, híbrido:", hybrid);
+    await page.close();
+  }
 } finally {
   await browser.close();
 }

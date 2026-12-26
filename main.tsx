@@ -470,7 +470,8 @@ function controls() {
     last = -1,
     moved = false,
     multi = false,
-    span = 0;
+    span = 0,
+    mouseButton = -1;
   let el = board.app.canvas;
   const release = (e: PointerEvent) => {
     p.delete(e.pointerId);
@@ -478,16 +479,24 @@ function controls() {
     if (!p.size) {
       moved = false;
       multi = false;
+      mouseButton = -1;
     }
   };
   el.onpointerdown = (e) => {
-    if (get().home || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (get().home) return;
+    if (
+      e.pointerType === "mouse" &&
+      e.button !== 0 &&
+      !(e.button === 2 && get().tool === 1)
+    )
+      return;
     el.setPointerCapture(e.pointerId);
     const touch = e.pointerType !== "mouse";
     if (get().touchInput !== touch) set({ touchInput: touch });
     if (!p.size) {
       moved = false;
       multi = false;
+      mouseButton = touch ? -1 : e.button;
       span = 0;
       last = board.point(e.clientX, e.clientY);
       if (get().tool === 6 && get().batch.mode === 1)
@@ -544,14 +553,25 @@ function controls() {
         }
         last = i;
       }
-    } else if ((get().tool === 1 || get().brush) && e.buttons === 1) {
+    } else if (
+      (get().tool === 1 &&
+        e.pointerType === "mouse" &&
+        mouseButton === 2 &&
+        e.buttons === 2) ||
+      (get().tool === 2 && get().brush && e.buttons === 1)
+    ) {
       let i = board.point(e.clientX, e.clientY);
       if (i !== last) {
         if (!get().path.length) select(last);
         select(i, true);
         last = i;
       }
-    } else board.pan(dx, dy);
+    } else if (
+      e.pointerType !== "mouse" ||
+      (mouseButton === 0 && e.buttons === 1)
+    ) {
+      board.pan(dx, dy);
+    }
   };
   el.onpointerup = (e) => {
     const down = p.get(e.pointerId);
@@ -563,6 +583,17 @@ function controls() {
       Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <
         (e.pointerType === "mouse" ? 4 : 9)
     ) {
+      // On mouse, only the right button can place a road. Left dragging
+      // (and a stationary left click while building) never changes the preview.
+      if (e.pointerType === "mouse" && get().tool === 1) {
+        if (mouseButton === 2 && e.button === 2) select(last);
+        release(e);
+        return;
+      }
+      if (e.pointerType === "mouse" && mouseButton !== 0) {
+        release(e);
+        return;
+      }
       const ev = get().state.ops.incidents.find((a) => {
         let [x, y] = xy(a.i),
           [b, d] = xy(a.j);
@@ -1022,7 +1053,9 @@ function Roads() {
               {size === 1 ? "Compacta" : "Grande"}
             </button>
             {!path.length ? (
-              <small>Toca un cruce</small>
+              <small>
+                {touchInput ? "Toca un cruce" : "Botón derecho: elige un cruce"}
+              </small>
             ) : circle.error ? (
               <small>{circle.error}</small>
             ) : (
@@ -1073,11 +1106,13 @@ function Roads() {
               </>
             ) : (
               <small>
-                {path.length
-                  ? "Toca el destino"
-                  : touchInput
-                    ? "Toca inicio y destino · arrastra para mover el mapa"
-                    : "Arrastra o toca el inicio y el destino"}
+                {touchInput
+                  ? path.length
+                    ? "Toca el destino"
+                    : "Toca inicio y destino · arrastra para mover el mapa"
+                  : path.length
+                    ? "Botón derecho: destino · izquierdo: mover mapa"
+                    : "Botón derecho: construir · izquierdo: mover mapa"}
               </small>
             )}
           </div>
