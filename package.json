@@ -14,7 +14,8 @@
     "advanced": "node advanced-smoke.mjs",
     "expansion": "node expansion-smoke.mjs",
     "region-smoke": "node region-smoke.mjs",
-    "safety-smoke": "node safety-smoke.mjs"
+    "safety-smoke": "node safety-smoke.mjs",
+    "touch-smoke": "node touch-smoke.mjs"
   },
   "keywords": [],
   "author": "",

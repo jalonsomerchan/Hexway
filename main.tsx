@@ -102,6 +102,7 @@ const use = create(() => ({
     trip: null as Trip | null,
     modal: "",
     tool: 0,
+    touchInput: window.matchMedia("(pointer: coarse)").matches,
     seed: 0,
     n: 128,
     free: false,
@@ -413,7 +414,7 @@ function focus(i: number) {
   [board.x, board.y] = xy(i);
   board.dirty = true;
 }
-function select(i: number, drag = false) {
+function select(i: number, drag = false, endpointOnly = false) {
   if (i === undefined) return;
   let { path, tool: t, road, cheap } = get();
   if (t === 6) {
@@ -445,6 +446,14 @@ function select(i: number, drag = false) {
   if (t === 1) {
     if (road === 14) return set({ path: [i] });
     if (board.w.t[i] === 7) return notify("Espacio protegido");
+    if (endpointOnly) {
+      // Touch construction always plans once from a fixed start to the chosen end.
+      // A third tap changes the destination; it never creates intermediate waypoints.
+      if (!path.length || i === path[0]) return set({ path: [i] });
+      const p = plan(board.w, path[0], i, road, cheap);
+      if (!p.length) return notify("Sin trazado viable");
+      return set({ path: p });
+    }
     if (!path.length || (!drag && path.length > 1)) return set({ path: [i] });
     if (path.includes(i))
       return set({ path: path.slice(0, path.indexOf(i) + 1) });
@@ -460,36 +469,64 @@ function controls() {
   let p = new Map<number, PointerEvent>(),
     last = -1,
     moved = false,
+    multi = false,
     span = 0;
   let el = board.app.canvas;
-  el.onpointerdown = (e) => {
-    if (get().home) return;
-    el.setPointerCapture(e.pointerId);
-    p.set(e.pointerId, e);
-    moved = false;
-    last = board.point(e.clientX, e.clientY);
+  const release = (e: PointerEvent) => {
+    p.delete(e.pointerId);
     span = 0;
-    if (get().tool === 6 && get().batch.mode === 1)
-      set({ batch: { ...get().batch, anchor: -1 } });
+    if (!p.size) {
+      moved = false;
+      multi = false;
+    }
+  };
+  el.onpointerdown = (e) => {
+    if (get().home || (e.pointerType === "mouse" && e.button !== 0)) return;
+    el.setPointerCapture(e.pointerId);
+    const touch = e.pointerType !== "mouse";
+    if (get().touchInput !== touch) set({ touchInput: touch });
+    if (!p.size) {
+      moved = false;
+      multi = false;
+      span = 0;
+      last = board.point(e.clientX, e.clientY);
+      if (get().tool === 6 && get().batch.mode === 1)
+        set({ batch: { ...get().batch, anchor: -1 } });
+    }
+    p.set(e.pointerId, e);
+    if (p.size > 1) {
+      // Even if fingers never move, this gesture must not count as a tap.
+      multi = moved = true;
+      if (p.size === 2) {
+        const [a, b] = Array.from(p.values());
+        span = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      }
+    }
   };
   el.onpointermove = (e) => {
     let old = p.get(e.pointerId);
     if (!old) return;
     let dx = e.clientX - old.clientX,
       dy = e.clientY - old.clientY;
-    if (!moved && Math.hypot(dx, dy) < 4) return;
+    if (!moved && Math.hypot(dx, dy) < (e.pointerType === "mouse" ? 4 : 9))
+      return;
     p.set(e.pointerId, e);
     moved = true;
     if (p.size === 2) {
       let [a, b] = Array.from(p.values()),
         d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      if (span)
+      if (span && d)
         board.zoom(
           d / span,
           (a.clientX + b.clientX) / 2,
           (a.clientY + b.clientY) / 2,
         );
       span = d;
+    } else if (p.size > 2) {
+      return;
+    } else if (multi || (get().tool === 1 && e.pointerType !== "mouse")) {
+      // On phones/tablets a one-finger drag pans, even when building a road.
+      board.pan(dx, dy);
     } else if (get().tool === 6 && get().batch.mode === 1 && e.buttons === 1) {
       const i = board.point(e.clientX, e.clientY);
       if (i !== last) {
@@ -517,7 +554,15 @@ function controls() {
     } else board.pan(dx, dy);
   };
   el.onpointerup = (e) => {
-    if (p.has(e.pointerId) && !moved) {
+    const down = p.get(e.pointerId);
+    if (
+      down &&
+      !moved &&
+      !multi &&
+      p.size === 1 &&
+      Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) <
+        (e.pointerType === "mouse" ? 4 : 9)
+    ) {
       const ev = get().state.ops.incidents.find((a) => {
         let [x, y] = xy(a.i),
           [b, d] = xy(a.j);
@@ -549,13 +594,26 @@ function controls() {
         } else {
           worker.postMessage({ inspect: -1 });
           set({ trip: null });
-          select(last);
+          select(
+            e.pointerType === "mouse"
+              ? last
+              : board.point(e.clientX, e.clientY),
+            false,
+            e.pointerType !== "mouse",
+          );
         }
       }
     }
-    p.delete(e.pointerId);
+    release(e);
   };
-  el.onpointercancel = (e) => p.delete(e.pointerId);
+  const cancel = (e: PointerEvent) => {
+    if (p.has(e.pointerId)) {
+      moved = true;
+      release(e);
+    }
+  };
+  el.onpointercancel = cancel;
+  el.onlostpointercapture = cancel;
   el.oncontextmenu = (e) => e.preventDefault();
   el.onwheel = (e) => {
     e.preventDefault();
@@ -819,7 +877,7 @@ function Dialog() {
   );
 }
 function Roads() {
-  let { road, cheap, path, free, state } = use(),
+  let { road, cheap, path, free, state, touchInput } = use(),
     w = board.w,
     b = build(w, board.net, path, road);
   const [profile, profileIndex] = useState(0);
@@ -1017,7 +1075,9 @@ function Roads() {
               <small>
                 {path.length
                   ? "Toca el destino"
-                  : "Arrastra o toca el inicio y el destino"}
+                  : touchInput
+                    ? "Toca inicio y destino · arrastra para mover el mapa"
+                    : "Arrastra o toca el inicio y el destino"}
               </small>
             )}
           </div>
