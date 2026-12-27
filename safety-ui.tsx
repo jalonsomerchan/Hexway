@@ -117,7 +117,7 @@ export function BuildBubble({
         <button onClick={cancel} aria-label="Cancelar construcción">
           <X size={18} />
         </button>
-        <button className="active" disabled={!canBuild} onClick={confirm}>
+        <button data-pad-default className="active" disabled={!canBuild} onClick={confirm}>
           <Check size={18} /> Construir
         </button>
       </div>

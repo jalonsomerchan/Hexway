@@ -95,6 +95,7 @@ import { objective, score } from "./economy";
 import { initial } from "./sim";
 import { games, save, type Save } from "./save";
 import { registerPwa, hasPwaUpdate, subscribePwaUpdate } from "./pwa";
+import { installGamepad, padDefaults } from "./gamepad";
 const board = new Board(),
   fmt = (a: number) =>
     a.toLocaleString("es-ES", {
@@ -120,6 +121,7 @@ const use = create(() => ({
     selectedCity: -1,
     cityActive: { time: 0, sites: {} } as CityActive,
     tool: 0,
+    gamepadInput: false,
     touchInput: window.matchMedia("(pointer: coarse)").matches,
     seed: 0,
     n: defaultMapSize,
@@ -152,6 +154,7 @@ const use = create(() => ({
       animate: true,
       grid: false,
       quality: 2,
+      ...padDefaults,
       ...JSON.parse(localStorage.hexSettings || "{}"),
     },
   })),
@@ -517,6 +520,92 @@ function select(i: number, drag = false, endpointOnly = false) {
     set({ cell: i, index: 0, level });
   }
 }
+// Mouse, touch and gamepad share exactly the same selection and inspection rules.
+function mapClick(x: number, y: number, endpointOnly: boolean, hit = board.point(x, y), downX = x, downY = y) {
+  if (get().home || get().modal || get().pending) return;
+  const cityLabel = [0, 4, 5].includes(get().tool) ? board.cityLabelAt(x, y) : -1;
+  if (cityLabel >= 0 && cityLabel === board.cityLabelAt(downX, downY)) {
+    openCity(cityLabel);
+    return;
+  }
+  if (get().tool === 1) {
+    select(hit, false, endpointOnly);
+    return;
+  }
+  const ev = get().state.ops.incidents.find((a) => {
+    const [u, v] = xy(a.i), [b, d] = xy(a.j);
+    return Math.hypot(((u + b) / 2 - board.left) * board.z - x,
+      ((v + d) / 2 - board.top) * board.z - y) < 14;
+  });
+  if (ev) {
+    tool(4);
+    set({ cell: ev.i % layer, level: Math.floor(ev.i / layer),
+      index: Math.max(0, board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0) });
+    return;
+  }
+  const car = get().tool === 0 && board.z >= 14 ? board.vehicleAt(x, y) : -1;
+  if (car >= 0) {
+    set({ cell: -1 });
+    worker.postMessage({ inspect: car });
+  } else {
+    worker.postMessage({ inspect: -1 });
+    set({ trip: null });
+    select(hit, false, endpointOnly);
+  }
+}
+function gamepadControls() {
+  installGamepad({
+    settings: () => get().settings,
+    home: () => get().home,
+    locked: () => !!(get().modal || get().pending),
+    scope: () => document.querySelector<HTMLElement>("dialog[open], .shade .dialog") ?? document.querySelector<HTMLElement>(".build-bubble"),
+    pan: (dx, dy) => board.pan(dx, dy),
+    zoom: (f, x, y) => board.zoom(f, x, y),
+    select: (x, y) => mapClick(x, y, true),
+    map: () => board.app.canvas,
+    minimap: (el, x, y) => moveMinimap(el, x, y),
+    hover: (x, y) => {
+      const i = board.point(x, y);
+      if (i === undefined) return null;
+      const [u, v] = xy(i), a = (u - board.left) * board.z, b = (v - board.top) * board.z;
+      // Do not highlight the nearest edge tile from outside the world.
+      return Math.hypot(a - x, b - y) <= board.z * .62 ? { x: a, y: b, size: board.z } : null;
+    },
+    cancel: () => {
+      const a = get();
+      if (a.modal === "lost") return;
+      if (a.modal) modal();
+      else if (a.pending) set({ pending: null });
+      else if (a.path.length) set({ path: [] });
+      else if (a.tool !== 0 || a.cell >= 0 || a.trip) tool(0);
+    },
+    roads: () => { if (get().tool !== 1) tool(1); },
+    inspect: (x, y) => { tool(4); if (document.elementFromPoint(x, y) === board.app.canvas) mapClick(x, y, true); },
+    cycleTool: (delta) => {
+      const tools = [0, 1, 2, 3, 4, 5, 6, 7];
+      const i = Math.max(0, tools.indexOf(get().tool));
+      let next = tools[(i + delta + tools.length) % tools.length];
+      if (next === 7 && !get().free && get().state.region.tier < 1)
+        next = tools[(i + delta * 2 + tools.length) % tools.length];
+      tool(next);
+    },
+    center: () => { if (board.w.cities[0]) focus(board.w.cities[0].i); },
+    grid: () => {
+      const s = { ...get().settings, grid: !get().settings.grid };
+      localStorage.hexSettings = JSON.stringify(s);
+      set({ settings: s });
+      board.grid = [1, 6, 7].includes(get().tool) || s.grid;
+      board.dirty = true;
+    },
+    pause: () => modal("settings"),
+    speed: () => { const speeds = [0, 1, 2, 4]; speed(speeds[(speeds.indexOf(get().speed) + 1) % speeds.length]); },
+    hint: () => get().home ? "Cruceta · menú    A · elegir    B · volver"
+      : get().modal || get().pending || document.querySelector(".build-bubble")
+        ? "Cruceta · elegir    A · confirmar    B · cancelar"
+        : "A · seleccionar    B · volver    X · construir    Y · inspección    LB/RB · herramientas    LT/RT · zoom",
+    mode: (active) => set({ gamepadInput: active }),
+  });
+}
 function controls() {
   let p = new Map<number, PointerEvent>(),
     last = -1,
@@ -651,68 +740,7 @@ function controls() {
         release(e);
         return;
       }
-      // Explicit road tools retain their click/drag behavior. In map,
-      // inspection and regional-data modes, city name labels open statistics.
-      const cityLabel = [0, 4, 5].includes(get().tool)
-        ? board.cityLabelAt(e.clientX, e.clientY)
-        : -1;
-      if (
-        cityLabel >= 0 &&
-        cityLabel === board.cityLabelAt(down.clientX, down.clientY)
-      ) {
-        openCity(cityLabel);
-        release(e);
-        return;
-      }
-      if (get().tool === 1) {
-        select(
-          e.pointerType === "mouse" ? last : board.point(e.clientX, e.clientY),
-          false,
-          e.pointerType !== "mouse",
-        );
-        release(e);
-        return;
-      }
-      const ev = get().state.ops.incidents.find((a) => {
-        let [x, y] = xy(a.i),
-          [b, d] = xy(a.j);
-        return (
-          Math.hypot(
-            ((x + b) / 2 - board.left) * board.z - e.clientX,
-            ((y + d) / 2 - board.top) * board.z - e.clientY,
-          ) < 14
-        );
-      });
-      if (ev) {
-        tool(4);
-        set({
-          cell: ev.i % layer,
-          level: Math.floor(ev.i / layer),
-          index: Math.max(
-            0,
-            board.net[ev.i]?.findIndex((a) => a.to === ev.j) ?? 0,
-          ),
-        });
-      } else {
-        const car =
-          get().tool === 0 && board.z >= 14
-            ? board.vehicleAt(e.clientX, e.clientY)
-            : -1;
-        if (car >= 0) {
-          set({ cell: -1 });
-          worker.postMessage({ inspect: car });
-        } else {
-          worker.postMessage({ inspect: -1 });
-          set({ trip: null });
-          select(
-            e.pointerType === "mouse"
-              ? last
-              : board.point(e.clientX, e.clientY),
-            false,
-            e.pointerType !== "mouse",
-          );
-        }
-      }
+      mapClick(e.clientX, e.clientY, e.pointerType !== "mouse", e.pointerType === "mouse" ? last : undefined, down.clientX, down.clientY);
     }
     release(e);
   };
@@ -884,6 +912,25 @@ function Dialog() {
                 onChange={() => settings({ quality: 3 - s.quality })}
               />
             </label>
+            <details className="gamepad-settings">
+              <summary>Controles de mando</summary>
+              <p>Steam Deck / Xbox · Usa la plantilla de mando de Steam Input. El trackpad puede funcionar como ratón.</p>
+              <label>Sensibilidad ×{Number(s.gamepadSensitivity).toFixed(1)}
+                <input type="range" min=".5" max="2" step=".1" value={s.gamepadSensitivity}
+                  onChange={e => settings({ gamepadSensitivity: +e.target.value })} />
+              </label>
+              <label>Zona muerta {Math.round(s.gamepadDeadzone * 100)}%
+                <input type="range" min=".05" max=".4" step=".01" value={s.gamepadDeadzone}
+                  onChange={e => settings({ gamepadDeadzone: +e.target.value })} />
+              </label>
+              <label>Invertir cámara horizontal
+                <input type="checkbox" checked={s.gamepadInvertX} onChange={() => settings({ gamepadInvertX: !s.gamepadInvertX })} />
+              </label>
+              <label>Invertir cámara vertical
+                <input type="checkbox" checked={s.gamepadInvertY} onChange={() => settings({ gamepadInvertY: !s.gamepadInvertY })} />
+              </label>
+              <small>Stick izquierdo: mapa · derecho: cursor · A: seleccionar · B: volver · X: construcción · Y: inspección · L3: centrar · R3: cuadrícula · Select: velocidad · Start: ajustes/pausa.</small>
+            </details>
             {!get().home && (
               <Environment o={get().state.ops} free={free} send={send} />
             )}
@@ -1007,7 +1054,7 @@ function Dialog() {
   );
 }
 function Roads() {
-  let { road, cheap, path, free, state, touchInput } = use(),
+  let { road, cheap, path, free, state, touchInput, gamepadInput } = use(),
     w = board.w,
     b = build(w, board.net, path, road);
   const [profile, profileIndex] = useState(0);
@@ -1172,7 +1219,7 @@ function Roads() {
             </button>
             {!path.length ? (
               <small>
-                {touchInput
+                {gamepadInput ? "A · elige un cruce" : touchInput
                   ? "Toca un cruce"
                   : "Botón izquierdo: elige un cruce"}
               </small>
@@ -1227,7 +1274,7 @@ function Roads() {
               </>
             ) : (
               <small>
-                {touchInput
+                {gamepadInput ? (path.length ? "A · marca destino" : "A · marca inicio y destino") : touchInput
                   ? path.length
                     ? "Toca el destino"
                     : "Toca inicio y destino · arrastra para mover el mapa"
@@ -1717,6 +1764,12 @@ function Inspector() {
     </section>
   );
 }
+function moveMinimap(el: HTMLElement, x: number, y: number) {
+  const b = el.getBoundingClientRect(), n = board.w.n;
+  board.x = Math.max(0, Math.min(n, n * (x - b.left) / b.width));
+  board.y = Math.max(0, Math.min(n * .866, .866 * n * (y - b.top) / b.height));
+  if (!get().home) board.dirty = true;
+}
 function Mini() {
   let { revision, state } = use(),
     w = board.w;
@@ -1746,12 +1799,7 @@ function Mini() {
       width={w.n}
       height={w.n}
       ref={ref}
-      onClick={(e) => {
-        let b = e.currentTarget.getBoundingClientRect();
-        board.x = (w.n * (e.clientX - b.left)) / b.width;
-        board.y = (0.866 * w.n * (e.clientY - b.top)) / b.height;
-        board.dirty = true;
-      }}
+      onClick={(e) => moveMinimap(e.currentTarget, e.clientX, e.clientY)}
     />
   );
 }
@@ -2304,6 +2352,7 @@ async function start() {
   await document.fonts.load('900 14px "Nunito Sans Variable"');
   await board.init(document.body);
   controls();
+  gamepadControls();
   demo();
   settings({});
   createRoot(document.getElementById("root")!).render(<App />);

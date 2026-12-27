@@ -1117,3 +1117,23 @@ small {
   margin: 4px 0;
   text-align: left;
 }
+
+/* Controller overlay stays out of the game's pointer hit-testing and render loop. */
+.pad-cursor, .pad-hex, .pad-hints { position: fixed; pointer-events: none; z-index: 90; }
+.pad-cursor[hidden], .pad-hex[hidden], .pad-hints[hidden] { display: none; }
+.pad-cursor { left: 0; top: 0; width: 0; height: 0; }
+.pad-cursor::before { content: ''; position: absolute; width: 18px; height: 18px; left: -9px; top: -9px; border: 2px solid white; border-radius: 50%; box-shadow: 0 0 0 2px #153b43, 0 2px 6px #0008; }
+.pad-cursor::after { content: ''; position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: #ffca60; }
+.pad-hex { left: 0; top: 0; translate: -50% -50%; filter: drop-shadow(0 1px 1px #173827); }
+.pad-hex svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pad-hints { left: 50%; top: 80px; transform: translateX(-50%); max-width: calc(100vw - 20px); padding: 5px 12px; border-radius: 9px; color: white; background: #163f41e8; font-size: 11px; font-weight: 900; text-align: center; white-space: normal; box-shadow: 0 2px 7px #0003; }
+.gamepad-active :is(button,input,select,summary,a,[tabindex="0"]):focus { outline: 3px solid #ffba37 !important; outline-offset: -3px; box-shadow: 0 0 0 2px #163f41 !important; }
+.gamepad-settings { margin: 8px 0; padding: 8px 12px; border: 1px solid #d5e0dc; border-radius: 12px; }
+.gamepad-settings summary { cursor: pointer; font-weight: 900; padding: 5px; }
+.gamepad-settings p, .gamepad-settings small { font-size: 12px; line-height: 1.4; }
+@media (max-width: 850px) { .pad-hints { top: 62px; font-size: 10px; } }
+@media (max-height: 600px) { .pad-hints { top: 54px; } }
+
+.pad-hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px 12px; align-items: center; width: max-content; }
+.pad-hints span { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.pad-hints kbd { font: inherit; background: #d7eee7; color: #173c41; border-radius: 4px; padding: 1px 5px; box-shadow: 0 1px 0 #092e32; }

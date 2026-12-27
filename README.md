@@ -99,3 +99,28 @@ Carreteras: Tierra (25), Cemento (45), Urbana (90), Secundaria (105), Nacional (
 ## Actualización automática de la PWA
 
 La aplicación comprueba el service worker al abrirse, recuperar foco o conexión y cada minuto visible, sin usar la caché HTTP del script del worker. Cuando hay una versión activa nueva, se recarga desde el menú principal. Si hay una partida abierta, espera a **Guardar y salir**, que confirma primero la escritura en IndexedDB; no recarga una simulación activa ni borra partidas o ajustes. La última versión instalada sigue disponible sin conexión.
+
+### Mando / Steam Deck
+
+HexWay usa la Gamepad API nativa con mapping estándar. En Steam Deck abre
+la web en un navegador compatible (HTTPS), en modo juego con una plantilla
+Steam Input de mando. El trackpad puede emular ratón; el juego cambia entre
+ratón, táctil y mando al detectar interacción. Si el primer botón descubre
+el mando ante el navegador, suéltalo y púlsalo de nuevo.
+
+- Stick izquierdo: cámara; derecho: cursor de precisión.
+- A: seleccionar hexágono o control enfocado. Con carreteras, A marca el
+  inicio y A marca el destino; revisa el coste y confirma con otra pulsación.
+- B: cancelar trazado, cerrar diálogo o salir de selección de interfaz.
+- X: carreteras; Y: inspección; LB/RB: herramienta anterior/siguiente.
+- LT/RT: zoom alrededor del cursor. L3: centrar en primera ciudad; R3: cuadrícula.
+- Cruceta: navegar controles y ajustar deslizadores horizontalmente.
+- Select: velocidad; Start: ajustes (pausa mientras está abierto).
+- Sensibilidad, zona muerta e inversión de cámara en Ajustes → Controles de mando.
+- No se ejecutan acciones en segundo plano ni por botones mantenidos al reconectar.
+  Los mandos con mapping no estándar deben configurarse como mando estándar
+  en Steam Input; no se presupone que los botones traseros estén disponibles.
+
+Pruebas: `npm test` y `npm run gamepad-smoke` (servidor Vite iniciado).
+El segundo emula un mando estándar en Chromium a 1280 × 800; no equivale
+a validación en una Steam Deck física.
