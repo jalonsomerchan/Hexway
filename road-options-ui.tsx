@@ -2,7 +2,7 @@ import { isMotorway } from "./config.ts";
 import { useState } from "react";
 import { segment } from "./mobility";
 import { type Edge, type Net } from "./roads";
-import type { World } from "./world";
+import { cityRadius, type World } from "./world";
 import {
   auxEligible,
   climbEligible,
@@ -24,12 +24,13 @@ type Props = {
 export function RoadOptions({ w, net, i, e, preview }: Props) {
   const [whole, setWhole] = useState(false);
   const [error, setError] = useState("");
-  const [radius, setRadius] = useState(8);
+  const [extraRadius, setExtraRadius] = useState(2);
   const apply = (r: { next: Net; total: number; error: string }) => {
     setError(r.error);
     if (!r.error && r.next !== net) preview(r.next, r.total);
   };
-  const town = w.cities.some((c) => c.i === i);
+  const town = w.cities.find((c) => c.i === i);
+  const radius = (town ? cityRadius(town) : 6) + extraRadius;
   const arms = net[i] ?? [];
   if (!town && !e) return null;
   return (
@@ -43,13 +44,13 @@ export function RoadOptions({ w, net, i, e, preview }: Props) {
             que falten para completar el desvío.
           </p>
           <div className="row">
-            {[7, 8, 10].map((n) => (
+            {[1, 2, 4].map((n) => (
               <button
                 key={n}
-                className={radius === n ? "active" : ""}
-                onClick={() => setRadius(n)}
+                className={extraRadius === n ? "active" : ""}
+                onClick={() => setExtraRadius(n)}
               >
-                Radio {n}
+                Radio {cityRadius(town) + n}
               </button>
             ))}
           </div>

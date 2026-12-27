@@ -47,8 +47,8 @@ export function CityDirectory({
 }) {
   const [query, setQuery] = useState("");
   const cities = w.cities.filter((c) =>
-    c.name.toLocaleLowerCase("es").includes(query.toLocaleLowerCase("es")),
-  );
+    (c.name+(c.capital?" Capital":"")).toLocaleLowerCase("es").includes(query.toLocaleLowerCase("es")),
+  ).sort((a,b)=>Number(!!b.capital)-Number(!!a.capital));
   return (
     <details className="city-directory">
       <summary>Ciudades ({w.cities.length})</summary>
@@ -68,7 +68,7 @@ export function CityDirectory({
           key={c.i}
           onClick={() => open(c.i)}
         >
-          <MapPin size={16} /> <span>{c.name}</span>
+          <MapPin size={16} /> <span>{c.name}{c.capital?" · Capital":""}</span>
           <b>{format(c.pop)}</b>
           <ArrowRight size={14} />
         </button>
@@ -143,7 +143,7 @@ export function CityModal({
     >
       <header className="city-dialog-header">
         <div>
-          <small>Estadísticas de ciudad · {townTypes[town.type]}</small>
+          <small>{town.capital?"Capital regional":"Estadísticas de ciudad"} · {townTypes[town.type]}</small>
           <h2 id="city-title">{town.name}</h2>
         </div>
         <button

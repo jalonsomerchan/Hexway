@@ -24,7 +24,7 @@ try{
   const pairs=await page.evaluate(async () => {
     const {generate,xy,near,dist}=await import("/world.ts");
     const {initialUrbanNetwork}=await import("/urban.ts");
-    const w=generate(0,128),n=initialUrbanNetwork(w),a=w.cities[0], [x,y]=xy(a.i);
+    const w=generate(0,128,true),n=initialUrbanNetwork(w),a=w.cities[0], [x,y]=xy(a.i);
     const [u,v]=xy(w.cities.slice(1).sort((a,b)=>Math.hypot(xy(a.i)[0]-x,xy(a.i)[1]-y)-Math.hypot(xy(b.i)[0]-x,xy(b.i)[1]-y))[0].i);
     const z=Math.max(7,Math.min(26,(innerWidth-75)/(Math.abs(u-x)+5),(innerHeight-435)/(Math.abs(v-y)+5)));
     const px=i=>{const [sx,sy]=xy(i);return [innerWidth/2+(sx-(x+u)/2)*z,innerHeight/2-107+(sy-(y+v)/2)*z]};

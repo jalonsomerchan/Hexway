@@ -1,3 +1,4 @@
+import { urbanTiles, urbanSegment } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { roadProfile, roadSafetyGrade } from "./road-classes";
 import { useEffect, useRef, useState } from "react";
@@ -210,11 +211,7 @@ export function RoadSafety({
   const [error, setError] = useState("");
   const m = o.stats[i + "-" + e.to],
     stat = m ? observations(m) : null;
-  const urban = w.cities.some(
-    (city) =>
-      dist(city.i, i % layer) <= c.radius ||
-      dist(city.i, e.to % layer) <= c.radius,
-  );
+  const urban = urbanSegment(urbanTiles(w),i,e.to);
   const review = audit(w, net, i, e, m, o.weather, urban);
   const local = e.lanes > 0 && ![6, 8, 9, 12, 13, 15, 24].includes(e.type);
   const motor = e.lanes > 0 && ![8, 9].includes(e.type);

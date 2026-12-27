@@ -42,12 +42,60 @@ export function rand(i: number) {
   a = Math.imul(a ^ (a >>> 16), 0x45d9f3b);
   return ((a ^ (a >>> 16)) >>> 0) / 4294967296;
 }
-export function generate(seed: number, n: number) {
+export type City = {
+  i: number;
+  name: string;
+  type: number;
+  pop: number;
+  capital?: boolean;
+};
+export const cityRadius = (city: City) => (city.capital ? 11 : cfg.radius);
+// Capital selection is deterministic and keeps all original city centers.
+// The expanded layout is opt-in so old saves reconstruct identical terrain.
+function addCapital(cities: City[], t: Uint8Array, n: number, seed: number) {
+  if (!cities.length) return;
+  const suitability = (c: City) => {
+    let count = 0;
+    for (let dy = -9; dy <= 9; dy++)
+      for (let dx = -9; dx <= 9; dx++) {
+        const x = X(c.i) + dx,
+          y = Y(c.i) + dy,
+          k = id(x, y);
+        if (
+          x >= 0 &&
+          y >= 0 &&
+          x < n &&
+          y < n &&
+          dist(c.i, k) <= 9 &&
+          t[k] <= 3
+        )
+          count++;
+      }
+    return count - Math.hypot(X(c.i) - n / 2, Y(c.i) - n / 2) * 0.12;
+  };
+  const ranked = cities
+    .map((c) => ({ c, score: suitability(c) }))
+    .sort((a, b) => b.score - a.score || a.c.i - b.c.i);
+  const c = ranked[0].c;
+  c.capital = true;
+  c.pop = 10000 + Math.floor(rand(c.i + seed + 748) * 3000);
+  // Preserve natural barriers, rivers and reserves. Grade only the buildable
+  // land within the inner footprint; greenery outside remains untouched.
+  for (let dy = -9; dy <= 9; dy++)
+    for (let dx = -9; dx <= 9; dx++) {
+      const x = X(c.i) + dx,
+        y = Y(c.i) + dy,
+        k = id(x, y);
+      if (x >= 0 && y >= 0 && x < n && y < n && dist(c.i, k) <= 9 && t[k] <= 3)
+        t[k] = 0;
+    }
+}
+export function generate(seed: number, n: number, expanded = false) {
   if (!Number.isInteger(n) || n < 16 || n >= 512)
     throw new RangeError("Tamaño de región fuera de la cuadrícula");
   const large = n > 256;
   let t = new Uint8Array(layer),
-    cities: { i: number; name: string; type: number; pop: number }[] = [],
+    cities: City[] = [],
     s = seed % 997;
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
@@ -197,6 +245,7 @@ export function generate(seed: number, n: number) {
     if (cities.some((a) => !seen[a.i]))
       for (let y = 0; y < n; y++)
         for (let x = 0; x < n; x++) if (t[id(x, y)] === 7) t[id(x, y)] = 1;
+    if (expanded) addCapital(cities, t, n, seed);
     return { seed, n, t, cities };
   }
   for (let k = 0; k < 5000 && cities.length < (n * n) / 720; k++) {
@@ -231,6 +280,7 @@ export function generate(seed: number, n: number) {
       }
   if (cities.some((a) => !seen[a.i]))
     for (let i = 0; i < t.length; i++) if (t[i] === 7) t[i] = 1;
+  if (expanded) addCapital(cities, t, n, seed);
   return { seed, n, t, cities };
 }
 export type World = ReturnType<typeof generate>;

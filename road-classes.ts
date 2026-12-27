@@ -50,7 +50,7 @@ export const roadProfiles: Record<number, RoadProfile> = {
     "Acceso residencial y peatones; poco tráfico.",
   ),
   1: profile(65, 1.9, 0.94, 1.6, 1, 1, 1, 1, "Circulación en un solo sentido."),
-  2: profile(50, 1.65, 0.95, 1.5, 1, 1, 1, 1, "Accesos urbanos y giros."),
+  2: profile(50, 1.65, 0.95, 1.5, 1, 1, 1, 1, "Accesos urbanos y giros.", "#3f7588"),
   3: profile(
     100,
     2.4,
@@ -197,7 +197,7 @@ export const roadProfiles: Record<number, RoadProfile> = {
   ),
   25: profile(22, 1.15, 0.68, 2.8, 0.85, 0.85, 1, 1,
     "Calle de prioridad peatonal, 30 km/h. Tráfico local de coches y furgonetas, bicicletas y peatones; no camiones ni autobuses.",
-    "#c3ae90"),
+    "#ba7858"),
   23: profile(
     155,
     3.25,

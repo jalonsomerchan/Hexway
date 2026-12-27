@@ -43,11 +43,13 @@ export function pavement(c: C, net: Net, keys: number[]) {
           r1: number,
           color: string,
           extSize = 0.02,
+          from = 0,
+          to = steps,
         ) {
           c.beginPath();
           for (let dir of [1, -1])
-            for (let n = 0; n <= steps; n++) {
-              const k = dir > 0 ? n : steps - n,
+            for (let n = 0; n <= to - from; n++) {
+              const k = dir > 0 ? from + n : to - n,
                 t = k / steps,
                 p = samples[k];
               const limit =
@@ -59,7 +61,7 @@ export function pavement(c: C, net: Net, keys: number[]) {
                   ? Math.max(-limit, Math.min(limit, d))
                   : d,
               );
-              const ext = k === 0 ? -extSize : k === steps ? extSize : 0;
+              const ext = k === from ? -extSize : k === to ? extSize : 0;
               c.lineTo(
                 q.x + ext * Math.cos(p.angle),
                 q.y + ext * Math.sin(p.angle),
@@ -69,29 +71,57 @@ export function pavement(c: C, net: Net, keys: number[]) {
           c.fillStyle = color;
           c.fill();
         }
-        const bridge = e.type === 11 || e.type === 13 || z === 2;
-        const asphalt =
-          e.type === 12
-            ? "#283344"
-            : e.type === 9
-              ? "#299779"
-              : e.type === 8
-                ? "#dca574"
-                : (ruralSurface(e.type) ?? "#505e70");
-        for (const [k, extra, color] of [
-          [0, 0.053, bridge ? "#384f60" : "#738272"],
-          [1, 0.033, bridge ? "#fff5d5" : "#e9e7d8"],
-          [2, 0, asphalt],
+        const colorsFor = (f: Edge) => {
+          const bridge = f.type === 11 || f.type === 13 || z === 2;
+          const asphalt =
+            f.type === 12
+              ? "#283344"
+              : f.type === 9
+                ? "#299779"
+                : f.type === 8
+                  ? "#dca574"
+                  : (ruralSurface(f.type) ?? "#505e70");
+          return [
+            bridge
+              ? "#384f60"
+              : f.type === 25
+                ? "#8f6556"
+                : f.type === 2
+                  ? "#526372"
+                  : "#738272",
+            bridge
+              ? "#fff5d5"
+              : f.type === 25
+                ? "#f4d0a6"
+                : f.type === 2
+                  ? "#ece9de"
+                  : "#e9e7d8",
+            asphalt,
+          ];
+        };
+        const beforeColors = colorsFor(incoming),
+          afterColors = colorsFor(e);
+        for (const [k, extra] of [
+          [0, 0.053],
+          [1, 0.033],
+          [2, 0],
         ] as const)
           pieces[k].push(() => {
-            strip(
-              -a.half - extra,
-              -b.half - extra,
-              a.half + extra,
-              b.half + extra,
-              color,
-              extra ? 0.002 : 0.035,
-            );
+            const draw = (color: string, from = 0, to = steps) =>
+              strip(
+                -a.half - extra,
+                -b.half - extra,
+                a.half + extra,
+                b.half + extra,
+                color,
+                extra ? 0.002 : 0.035,
+                from,
+                to,
+              );
+            if (through && beforeColors[k] !== afterColors[k]) {
+              draw(beforeColors[k], 0, steps / 2);
+              draw(afterColors[k], steps / 2, steps);
+            } else draw(afterColors[k]);
             if (!through) {
               c.beginPath();
               c.arc(x, y, b.half + extra, 0, 2 * Math.PI);
@@ -122,7 +152,13 @@ export function pavement(c: C, net: Net, keys: number[]) {
             c.stroke();
             c.setLineDash([]);
           };
-          if (e.type !== 8 && e.type !== 9 && e.type !== 20 && e.type !== 25) {
+          if (
+            e.type !== 8 &&
+            e.type !== 9 &&
+            e.type !== 20 &&
+            e.type !== 25 &&
+            (!through || incoming.type !== 25)
+          ) {
             if (e.sidewalk || e.barrier || e.guardrail)
               mark(
                 a.half + 0.018,
@@ -181,6 +217,23 @@ export function pavement(c: C, net: Net, keys: number[]) {
                   e.passing,
                 );
               mark(d * (a.half - 0.02), d * (b.half - 0.02), 0.014, "#e1e4df");
+            }
+          }
+          if (e.type === 25 || (through && incoming.type === 25)) {
+            // Paver joints read as brick rather than a painted asphalt lane.
+            for (let k = 1; k < steps; k += arc?.angle ? 4 : 2) {
+              if (through && (k < steps / 2 ? incoming.type : e.type) !== 25)
+                continue;
+              const p = samples[k],
+                half = mix(a.half, b.half, k / steps);
+              const left = shift(p, -half),
+                right = shift(p, half);
+              c.beginPath();
+              c.moveTo(left.x, left.y);
+              c.lineTo(right.x, right.y);
+              c.strokeStyle = "#8f594b";
+              c.lineWidth = 0.018;
+              c.stroke();
             }
           }
           const signs = (f: Edge, t: number, reverse: boolean) => {

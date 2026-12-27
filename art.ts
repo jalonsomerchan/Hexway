@@ -1,6 +1,6 @@
 import { urbanTiles } from "./urban-zones.ts";
 import { pavement } from "./paving.ts";
-import { type World, id, xy, rand, dist, near } from "./world.ts";
+import { type World, id, xy, rand, dist, near, cityRadius } from "./world.ts";
 import { type Net } from "./roads.ts";
 export type C = CanvasRenderingContext2D;
 export function canvas(w: number, h: number) {
@@ -62,9 +62,9 @@ function tree(c: C, x: number, y: number, r: number) {
   }
   c.restore();
 }
-function house(c: C, v: number, type: number) {
+function house(c: C, v: number, type: number, tall=false) {
   let big = v > 0.62,
-    h = big ? 14 : 7,
+    h = tall ? 22 : big ? 14 : 7,
     w = big ? 19 : 16,
     roof = ["#e56f49", "#57849e", "#ef9d45", "#d9553e", "#447995"][
       Math.floor(v * 5)
@@ -117,7 +117,7 @@ export function sector(
   c.fillStyle = "#b8df91";
   c.fillRect(0, 0, 512, 444);
   const urban = urbanTiles(w);
-  let towns = w.cities.filter((a) => dist(a.i, id(bx + 8, by + 8)) < 23);
+  let towns = w.cities.filter((a) => dist(a.i, id(bx + 8, by + 8)) < 17 + cityRadius(a));
   for (let pass = 0; pass < 2; pass++)
     for (let y = by - 2; y < by + 19; y++)
       for (let x = bx - 2; x < bx + 18; x++) {
@@ -175,8 +175,8 @@ export function sector(
         c.translate(u, v);
         let city = urban.has(i) && towns.find(
           (a) =>
-            dist(i, a.i) <= Math.min(6, 2.7 + a.pop / 1000) ||
-            (dist(i, a.i) <= Math.min(10, 4 + a.pop / 1000) &&
+            dist(i, a.i) <= (a.capital ? 8 : Math.min(cityRadius(a), 2.7 + a.pop / 1000)) ||
+            (dist(i, a.i) <= Math.min(cityRadius(a), 4 + a.pop / 1000) &&
               near(i).some((j) => net[j]?.length)),
         );
         if (water) {
@@ -184,7 +184,7 @@ export function sector(
           if (r > 0.6) rect(c, -9, -4, 7, 1.4, "#a7e7f6", 1);
         } else if (!net[i]) {
           if (city && r > 0.12) {
-            house(c, r, city.type);
+            house(c, r, city.type, !!city.capital && dist(i,city.i)<5 && r>0.45);
             if (r > 0.45) tree(c, -12, 6, r * 0.7);
           } else if (t === 3 && r > 0.18) {
             c.translate(r * 8 - 4, 5 * r);

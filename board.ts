@@ -18,7 +18,7 @@ import {
   Text,
 } from "pixi.js";
 import { sector, roadArt, vehicle } from "./art.ts";
-import { type World, xy, pick, X, Y } from "./world.ts";
+import { type World, xy, pick, X, Y, cityRadius } from "./world.ts";
 import { type Net } from "./roads.ts";
 export const colors = ["#ff704b", "#2687d8", "#ffb623", "#9561c8", "#159e7a"];
 export class Board {
@@ -69,13 +69,13 @@ export class Board {
       for (const [k, a] of cities.entries())
         if (a.pop !== this.w.cities[k]?.pop) {
           for (
-            let x = Math.floor((X(a.i) - 12) / 16) * 16;
-            x <= X(a.i) + 12;
+            let x = Math.floor((X(a.i) - cityRadius(a) - 6) / 16) * 16;
+            x <= X(a.i) + cityRadius(a) + 6;
             x += 16
           )
             for (
-              let y = Math.floor((Y(a.i) - 12) / 16) * 16;
-              y <= Y(a.i) + 12;
+              let y = Math.floor((Y(a.i) - cityRadius(a) - 6) / 16) * 16;
+              y <= Y(a.i) + cityRadius(a) + 6;
               y += 16
             )
               affected.add(`${x},${y}`);
@@ -204,7 +204,7 @@ export class Board {
     for (let a of w.cities) {
       let group = new Container(),
         txt = new Text({
-          text: a.name,
+          text: a.capital ? "★ "+a.name+" · Capital" : a.name,
           style: {
             fontFamily: "Nunito Sans Variable, sans-serif",
             fontSize: 14,
@@ -218,7 +218,7 @@ export class Board {
         .roundRect(-b / 2, -15, b, 31, 16)
         .fill({ color: 0x214835, alpha: 0.18 })
         .roundRect(-b / 2, -17, b, 30, 15)
-        .fill(0xfffef7)
+        .fill(a.capital ? 0xffe6ad : 0xfffef7)
         .circle(-b / 2 + 15, -2, 5)
         .fill(colors[a.type]);
       txt.anchor.set(0.5);

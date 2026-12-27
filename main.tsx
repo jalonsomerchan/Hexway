@@ -398,7 +398,7 @@ function run(
 }
 let leave = () => {};
 function demo(seed = 0) {
-  let w = generate(seed, 128),
+  let w = generate(seed, 128, true),
     net: Net = initialUrbanNetwork(w),
     a = w.cities;
   for (let [i, j] of [
@@ -965,7 +965,7 @@ function Dialog() {
                 className="menu"
                 key={a.id}
                 onClick={() => {
-                  let w = generate(a.seed, a.n);
+                  let w = generate(a.seed, a.n, a.cities.some(c=>c.capital));
                   w.cities = a.cities;
                   run(w, a.net, false, a);
                 }}
@@ -1039,7 +1039,7 @@ function Dialog() {
               className="menu m0"
               onClick={() =>
                 run(
-                  generate(seed, n),
+                  generate(seed, n, true),
                   {},
                   false,
                   undefined,
@@ -1172,7 +1172,8 @@ function Roads() {
                       strokeWidth={8 + 3 * cfg.lanes[i]}
                       fill="none"
                     />
-                    {i !== 20 && (
+                    {i === 25 && [12,26,40,54].map((x,k)=><path key={x} d={"M"+x+" "+(22-k*4-5)+"v10"} stroke="#8f594b" strokeWidth="1.5" />)}
+                    {i !== 20 && i !== 25 && (
                       <path
                         d="M0 22Q29 22 33 14T66 6"
                         stroke="#fff"
@@ -1790,8 +1791,9 @@ function Mini() {
     w.cities.forEach((a) => {
       c.fillStyle = colors[a.type];
       c.beginPath();
-      c.arc(col(a.i), Y(a.i), w.n / 50, 0, 7);
+      c.arc(col(a.i), Y(a.i), w.n / (a.capital ? 30 : 50), 0, 7);
       c.fill();
+      if(a.capital){c.strokeStyle="#ffe29a";c.lineWidth=Math.max(1,w.n/150);c.stroke();}
     });
     c.fillStyle = "#e44732";
     for (const ev of state.ops.incidents) {

@@ -1,4 +1,5 @@
-import { X, Y, id, xy, type World } from "./world.ts";
+import { id, xy, type World } from "./world.ts";
+import { ruralSurface } from "./road-classes.ts";
 import type { Net } from "./roads.ts";
 
 const hexHeight = Math.sqrt(0.75);
@@ -67,10 +68,10 @@ export function overviewMap(terrain: HTMLCanvasElement, w: World, net: Net) {
     {
       color: "#505e70",
       width: 0.35,
-      types: [
-        0, 1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23,
-      ],
+      types: [0, 1, 3, 4, 5, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23],
     },
+    { color: ruralSurface(2)!, width: 0.41, types: [2] },
+    { color: ruralSurface(25)!, width: 0.37, types: [25] },
     { color: "#b09368", width: 0.3, types: [20] },
     { color: "#a0a9aa", width: 0.35, types: [21] },
     { color: "#364c62", width: 0.58, types: [6, 24] },
@@ -91,15 +92,15 @@ export function overviewMap(terrain: HTMLCanvasElement, w: World, net: Net) {
     ctx.strokeStyle = band.color;
     ctx.stroke();
   }
-  // Keep the urban centres visible when no detailed tile has loaded yet.
+  // The regional capital stays identifiable without hiding its streets.
   for (const city of w.cities) {
-    ctx.fillStyle = "#e6d7ab";
-    ctx.fillRect(
-      X(city.i) - 1.5 + (Y(city.i) & 1) * 0.5,
-      Y(city.i) * hexHeight - 1.5,
-      3,
-      3,
-    );
+    if (!city.capital) continue;
+    const [x, y] = xy(city.i);
+    ctx.strokeStyle = "#edb75d";
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+    ctx.stroke();
   }
   return canvas;
 }
