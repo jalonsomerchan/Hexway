@@ -1,3 +1,4 @@
+import { initialUrbanNetwork } from "./urban.ts";
 import { cfg as c } from "./config.ts";
 import { id, X, Y, dist, rand, mapBudget, type World } from "./world.ts";
 import { build, plan, type Net } from "./roads.ts";
@@ -207,7 +208,7 @@ export function regionalTick(sim: Sim, dt: number) {
   }
   if (r.event && t >= r.event.until) r.event = null;
   if (t >= r.nextEvent) {
-    const cities = sim.w.cities.filter((a) => sim.net[a.i]?.length);
+    const cities = sim.w.cities.filter((a) => sim.intercity.has(a.i));
     if (cities.length > 1) {
       const city =
         cities[
@@ -269,14 +270,14 @@ export function regionalTick(sim: Sim, dt: number) {
   }
 }
 export function prepareScenario(w: World, scenario: number) {
-  let net: Net = {};
+  let net: Net = initialUrbanNetwork(w);
   if (scenario === 1 || scenario === 2) {
     const a = w.cities[0],
       b = w.cities
         .slice(1)
         .sort((a, b) => dist(a.i, w.cities[0].i) - dist(b.i, w.cities[0].i))[0];
-    const p = plan(w, a.i, b.i, 19);
-    net = build(w, net, p, 19).next;
+    const p = plan(w, a.i, b.i, 19, false, true);
+    net = build(w, net, p, 19, true).next;
     if (scenario === 1) {
       // A low-speed bottleneck with a signal creates a useful starting challenge.
       for (

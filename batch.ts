@@ -1,3 +1,5 @@
+import { PEDESTRIAN_STREET, urbanConstructionProblem } from "./urban-zones.ts";
+import type { World } from "./world.ts";
 import { isMotorway } from "./config.ts";
 import { cfg, names } from "./config.ts";
 import { pair, problem, segment } from "./mobility.ts";
@@ -117,6 +119,7 @@ export function editBatch(
   field: number,
   value: number,
   bit = 0,
+  world?: World,
 ) {
   const next = { ...net },
     values = new Set<string>();
@@ -205,9 +208,9 @@ export function editBatch(
         continue;
       }
       if (field === 8) {
-        const type = [2, 3, 5, 19, 20, 21, 22, 23][value];
+        const type = [2, 3, 5, 19, 20, 21, 22, 23, PEDESTRIAN_STREET][value];
         if (
-          ![0, 2, 3, 4, 5, 7, 16, 17, 18, 19, 20, 21, 22, 23].includes(
+          ![0, 2, 3, 4, 5, 7, 16, 17, 18, 19, 20, 21, 22, 23, 25].includes(
             e.type,
           ) ||
           e.rev ||
@@ -230,7 +233,9 @@ export function editBatch(
           }
           n.type = type;
           cost = Math.ceil((cfg.price[type] * cfg.factor[e.ground]) / 2);
-          if (type === 20) {
+          if (type === PEDESTRIAN_STREET) {
+            Object.assign(n, {lanes:1, speed:30, mask:51, sidewalk:true, parking:false, median:false, rev:false, ring:0, turbo:false, aux:0, climb:false, passing:false, access:true, limits:[], exclusive:-1});
+          } else if (type === 20) {
             n.lanes = 1;
             n.climb = false;
             n.passing = false;
@@ -249,7 +254,7 @@ export function editBatch(
   return {
     next,
     total,
-    error: error || problem(next),
+    error: error || problem(next) || (world ? urbanConstructionProblem(world,net,next) : ""),
     current: values.size > 1 ? "Configuración mixta" : ([...values][0] ?? ""),
   };
 }

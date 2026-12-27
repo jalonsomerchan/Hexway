@@ -1,4 +1,5 @@
-import { SpatialIndex, roadWindow } from "./spatial.ts";
+import { intercityCenters } from "./urban-zones.ts";
+import { SpatialIndex, roadWindow, roadComponents } from "./spatial.ts";
 import { overviewMap, overviewTerrain } from "./overview.ts";
 import { observations, posted } from "./safety";
 import type { Facility } from "./region.ts";
@@ -25,6 +26,7 @@ export class Board {
   tripRoute: number[] = [];
   hitCars = new Map<number, [number, number]>();
   roadType = 5;
+  intercity = new Set<number>();
   vehicleAt(x: number, y: number) {
     let found = -1,
       d = 12;
@@ -260,6 +262,7 @@ export class Board {
     }
     this.invalidateSectors(affected);
     this.net = net;
+    this.intercity = intercityCenters(this.w, roadComponents(net));
     this.roadIndex.rebuild(Object.keys(net).map(Number), (i) => i);
     this.dropOverview();
     this.dirty = true;
@@ -589,7 +592,7 @@ export class Board {
         });
     if (!this.home)
       for (let a of this.w.cities)
-        if (!this.net[a.i])
+        if (!this.intercity.has(a.i))
           g.circle(...pos(a.i), z * 0.32)
             .fill(0xffffff)
             .circle(...pos(a.i), z * 0.21)

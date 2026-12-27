@@ -12,12 +12,13 @@ const w = generate(12, 128);
 w.t.fill(0);
 w.cities = [];
 const p = Array.from({ length: 31 }, (_, i) => id(40, 40) + i);
-test("ocho clases ordenadas por coste, tiempo y capacidad; tierra inmediata", () => {
+test("nueve clases ordenadas por coste y tiempo; peatonal prioriza seguridad y tierra inmediata", () => {
   assert.deepEqual(
     roadCatalog.map((i) => names[i]),
     [
       "Tierra",
       "Cemento",
+      "Peatonal",
       "Urbana",
       "Secundaria",
       "Nacional",
@@ -29,7 +30,9 @@ test("ocho clases ordenadas por coste, tiempo y capacidad; tierra inmediata", ()
   for (let k = 1; k < roadCatalog.length; k++) {
     const [a, b] = roadCatalog.slice(k - 1, k + 1);
     assert.ok(cfg.price[a] < cfg.price[b]);
-    assert.ok(
+    // A pedestrian-priority street deliberately has lower traffic throughput
+    // than a cement road; cost and construction time remain increasing.
+    if (b !== 25) assert.ok(
       roadProfile(a).daily * cfg.lanes[a] < roadProfile(b).daily * cfg.lanes[b],
     );
     const da = constructionPlan({}, build(w, {}, p, a).next).duration;

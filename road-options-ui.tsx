@@ -24,7 +24,7 @@ type Props = {
 export function RoadOptions({ w, net, i, e, preview }: Props) {
   const [whole, setWhole] = useState(false);
   const [error, setError] = useState("");
-  const [radius, setRadius] = useState(4);
+  const [radius, setRadius] = useState(8);
   const apply = (r: { next: Net; total: number; error: string }) => {
     setError(r.error);
     if (!r.error && r.next !== net) preview(r.next, r.total);
@@ -43,7 +43,7 @@ export function RoadOptions({ w, net, i, e, preview }: Props) {
             que falten para completar el desvío.
           </p>
           <div className="row">
-            {[4, 6, 8].map((n) => (
+            {[7, 8, 10].map((n) => (
               <button
                 key={n}
                 className={radius === n ? "active" : ""}

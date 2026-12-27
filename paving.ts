@@ -122,7 +122,7 @@ export function pavement(c: C, net: Net, keys: number[]) {
             c.stroke();
             c.setLineDash([]);
           };
-          if (e.type !== 8 && e.type !== 9 && e.type !== 20) {
+          if (e.type !== 8 && e.type !== 9 && e.type !== 20 && e.type !== 25) {
             if (e.sidewalk || e.barrier || e.guardrail)
               mark(
                 a.half + 0.018,

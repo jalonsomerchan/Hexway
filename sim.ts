@@ -1,4 +1,5 @@
 import { isMotorway } from "./config.ts";
+import { intercityCenters } from "./urban-zones.ts";
 import { roadComponents } from "./spatial.ts";
 import {
   activeClosures,
@@ -113,9 +114,11 @@ export class Sim {
   urban = new Set<number>();
   panels: [number, Edge][] = [];
   components = new Map<number, number>();
+  intercity = new Set<number>();
   revLinks: [number, Edge][] = [];
   equipment() {
     this.components = roadComponents(this.net);
+    this.intercity = intercityCenters(this.w, this.components);
     this.panels = [];
     this.revLinks = [];
     for (const k in this.net)
@@ -365,7 +368,7 @@ export class Sim {
   }
   spawn(index: Map<string, Car[]>, closed: Set<string>, facility = false) {
     let s = this.state,
-      cities = this.w.cities.filter((a) => this.net[a.i]?.length),
+      cities = this.w.cities.filter((a) => this.intercity.has(a.i)),
       id = ++s.seq,
       r = rand(id + this.w.seed);
     if (s.cars.length >= c.maxCars) {

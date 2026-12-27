@@ -227,9 +227,10 @@ const choices = [
   ["Libre", "STOP", "Ceda", "Semáforo"],
   ["Prohibir", "Permitir"],
   ["Ahora", "Medianoche"],
-  [...[2, 3, 5, 19, 20, 21, 22, 23].map((i) => names[i])],
+  [...[2, 3, 5, 19, 20, 21, 22, 23, 25].map((i) => names[i])],
 ];
 export function Batch({
+  w,
   net,
   budget,
   commit,
@@ -240,6 +241,7 @@ export function Batch({
   work,
   ops,
 }: Common & {
+  w: World;
   s: Selection;
   set: (s: Selection) => void;
   work: (links: Link[], later: boolean) => void;
@@ -251,8 +253,8 @@ export function Batch({
     [bit, pick] = useState(0);
   const links = useMemo(() => selected(s), [s]);
   const plan = useMemo(
-    () => editBatch(net, links, dir, field, value, bit),
-    [net, links, dir, field, value, bit],
+    () => editBatch(net, links, dir, field, value, bit, w),
+    [net, links, dir, field, value, bit, w],
   );
   useEffect(() => {
     paint({ links, bad: [], remove: [], rounds: [] });
@@ -390,7 +392,7 @@ export function Batch({
               </>
             ) : (
               (field === 8
-                ? [4, 5, 0, 3, 6, 7]
+                ? [4, 5, 8, 0, 3, 6, 7]
                 : choices[field].map((_, k) => k)
               ).map(
                 (k) =>

@@ -1137,3 +1137,4 @@ small {
 .pad-hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px 12px; align-items: center; width: max-content; }
 .pad-hints span { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .pad-hints kbd { font: inherit; background: #d7eee7; color: #173c41; border-radius: 4px; padding: 1px 5px; box-shadow: 0 1px 0 #092e32; }
+.urban-rule { color: #ffe2a8 !important; background: #d3a76222; padding: 4px 8px; border-radius: 7px; font-size: 11px; }

@@ -1,3 +1,4 @@
+import { urbanTiles, urbanSegment, urbanRestriction } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { cfg } from "./config.ts";
 import { defaults, side, route, cost, type Net } from "./roads.ts";
@@ -128,9 +129,11 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
       i = near(i)[(r + (flip ? 5 : 1) + (y < 0 ? 3 : 0)) % 6];
     return i;
   };
+  const urban = urbanTiles(w);
   const preview: Preview = { links: [], bad: [], remove: [], rounds: [] };
   let total = 0,
     error = "",
+    blockedByUrban = false,
     next: Net = { ...net };
   const ramps: number[][] = [],
     paths: number[][] = [],
@@ -161,6 +164,9 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
         b = p[k],
         tok = pair(a, b),
         link: Link = [a, b];
+      if (urbanSegment(urban,a,b)) {
+        preview.bad.push(link); blockedByUrban = true; error = urbanRestriction; continue;
+      }
       if (
         [a, b].some(
           (i) => i < 0 || X(i) >= w.n || Y(i) >= w.n || w.t[i % layer] === 7,
@@ -207,6 +213,8 @@ export function prefab(w: World, net: Net, center: number, params: Layout) {
       }
     }
   }
+  if (blockedByUrban)
+    return { next: net, total: 0, preview, error: urbanRestriction, paths, ramps, movements: [], terminals: [] };
   const setRing = ([x, y]: Coord) => {
     const i = coord([x, y]) + (kind === 4 ? layer * 2 : 0);
     if (!next[i]) return;

@@ -37,7 +37,7 @@ const car = (id, v = 0, k = 0) => ({
   born: 0,
 });
 test("todos los tipos conservan ID y tienen perfil de seguridad; las nuevas clases son distintas", () => {
-  assert.equal(names.length, 25);
+  assert.equal(names.length, 26);
   assert.equal(names.length, cfg.lanes.length);
   assert.equal(names.length, cfg.speed.length);
   assert.equal(names.length, cfg.price.length);
@@ -49,9 +49,10 @@ test("todos los tipos conservan ID y tienen perfil de seguridad; las nuevas clas
     "Nacional",
     "Vía rápida",
     "Autopista",
+    "Peatonal",
   ]);
-  assert.deepEqual(cfg.lanes.slice(19), [1, 1, 1, 1, 2, 2]);
-  assert.deepEqual(cfg.speed.slice(19), [70, 35, 45, 90, 100, 120]);
+  assert.deepEqual(cfg.lanes.slice(19), [1, 1, 1, 1, 2, 2, 1]);
+  assert.deepEqual(cfg.speed.slice(19), [70, 35, 45, 90, 100, 120, 30]);
   assert.equal(roadSafetyGrade(20), "Baja");
   assert.equal(roadSafetyGrade(23), "Muy alta");
   assert.equal(defaults(6).lanes, 2);

@@ -195,6 +195,9 @@ export const roadProfiles: Record<number, RoadProfile> = {
     "Autopista 2+2, acceso solo por enlaces; mayor capacidad, mejor firme y menor desgaste.",
     "#34445c",
   ),
+  25: profile(22, 1.15, 0.68, 2.8, 0.85, 0.85, 1, 1,
+    "Calle de prioridad peatonal, 30 km/h. Tráfico local de coches y furgonetas, bicicletas y peatones; no camiones ni autobuses.",
+    "#c3ae90"),
   23: profile(
     155,
     3.25,

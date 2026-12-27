@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs bigmap.test.mjs reform-roads.test.mjs gamepad.test.mjs",
+    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs bigmap.test.mjs reform-roads.test.mjs gamepad.test.mjs urban.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "tsc --noEmit --noUnusedLocals",
@@ -26,7 +26,8 @@
     "bigmap-smoke": "node bigmap-smoke.mjs",
     "giant-integration-smoke": "node giant-integration-smoke.mjs",
     "test:pwa": "npm run build && node pwa-update.mjs",
-    "gamepad-smoke": "node gamepad-smoke.mjs"
+    "gamepad-smoke": "node gamepad-smoke.mjs",
+    "urban-smoke": "node urban-smoke.mjs"
   },
   "keywords": [],
   "author": "",

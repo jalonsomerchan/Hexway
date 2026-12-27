@@ -127,7 +127,7 @@ test("8 enlaces × 6 rotaciones × 2 orientaciones × 3 tamaños", () => {
     for (let rotation = 0; rotation < 6; rotation++)
       for (const flip of [false, true])
         for (let size = 0; size <= 2; size++) {
-          const b = prefab(w, {}, a, { kind, rotation, flip, size });
+          const b = prefab({ ...w, cities: [] }, {}, a, { kind, rotation, flip, size });
           assert.equal(
             b.error,
             "",

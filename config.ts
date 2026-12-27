@@ -7,7 +7,7 @@ export const names = [
   "Convencional",
   "Autovía",
   "Servicio",
-  "Peatonal",
+  "Senda peatonal",
   "Carril bici",
   "Carril bus",
   "Puente",
@@ -24,6 +24,7 @@ export const names = [
   "Nacional",
   "Vía rápida",
   "Autopista",
+  "Peatonal",
 ];
 export const vehicles = [
   "Coche",
@@ -47,17 +48,17 @@ export const cfg = {
   budget: 10000,
   price: [
     50, 65, 90, 200, 230, 100, 400, 70, 30, 40, 120, 600, 1000, 500, 300, 180,
-    125, 150, 280, 105, 25, 45, 180, 300, 550,
+    125, 150, 280, 105, 25, 45, 180, 300, 550, 70,
   ],
   speed: [
     30, 40, 50, 60, 50, 90, 120, 40, 6, 25, 55, 80, 80, 70, 30, 65, 40, 90, 90,
-    70, 35, 45, 90, 100, 120,
+    70, 35, 45, 90, 100, 120, 30,
   ],
   max: [120, 110, 90, 100, 24, 6, 135, 125, 90],
   factor: [1, 1.4, 1.25, 2, 1, 1.6, 1.8, Infinity],
   slope: [1, 1, 0.8, 0.55, 1, 1, 1, 1],
   lanes: [
-    1, 1, 1, 2, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2,
+    1, 1, 1, 2, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1,
   ],
   curve: [1, 2 / 3, 1 / 3, 0.15],
   maintenance: 0.012,
@@ -123,7 +124,7 @@ export const cfg = {
 };
 
 // Stable IDs preserve existing saves and specialized infrastructure.
-export const roadCatalog = [20, 21, 2, 19, 22, 23, 6, 24] as const;
+export const roadCatalog = [20, 21, 25, 2, 19, 22, 23, 6, 24] as const;
 export const structureCatalog = [8, 9, 10, 15, 14, 13, 11, 12].sort(
   (a, b) => cfg.price[a] - cfg.price[b],
 );

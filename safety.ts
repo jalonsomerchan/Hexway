@@ -1,3 +1,4 @@
+import { PEDESTRIAN_STREET, urbanTiles as cityTiles } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { variableCap } from "./equipment.ts";
 import {
@@ -8,7 +9,7 @@ import {
   recentVolume,
 } from "./road-classes.ts";
 import { cfg as c } from "./config.ts";
-import { dist, layer, rand, type World } from "./world.ts";
+import { layer, rand, type World } from "./world.ts";
 import { limit, side, signal, type Edge, type Net } from "./roads.ts";
 import type { Car } from "./sim.ts";
 import type { Metric } from "./operations.ts";
@@ -34,6 +35,7 @@ export function driver(id: number) {
 export function posted(e: Edge, lane = 0, weather = 0, load = 0) {
   return Math.min(
     e.speed,
+    e.type === PEDESTRIAN_STREET ? 30 : Infinity,
     e.limits[Math.max(0, lane)] || Infinity,
     e.school ? 30 : Infinity,
     variableCap(e, weather, load),
@@ -43,7 +45,7 @@ export function physical(e: Edge, v: number, angle = 0) {
   const motor = v < 4;
   return (
     Math.min(
-      c.speed[e.type] * (motor ? 1.28 : 1),
+      c.speed[e.type] * (motor && e.type !== PEDESTRIAN_STREET ? 1.28 : 1),
       (conventionalClass(e.type) ? c.conventional[v] : c.max[v]) *
         (v === 0 ? 1.16 : v === 1 ? 1.08 : 1),
       e.bump || e.raised ? 20 : 150,
@@ -71,16 +73,7 @@ export function targetSpeed(a: Car, e: Edge, weather = 0, load = 0) {
     ) * weatherFactor
   );
 }
-export function urbanTiles(w: World) {
-  const cells = new Set<number>();
-  for (const city of w.cities)
-    for (let dy = -c.radius; dy <= c.radius; dy++)
-      for (let dx = -c.radius; dx <= c.radius; dx++) {
-        const i = city.i + dy * 512 + dx;
-        if (dist(i, city.i) <= c.radius) cells.add(i);
-      }
-  return cells;
-}
+export function urbanTiles(w: World) { return new Set(cityTiles(w)); }
 export function approach(net: Net, i: number, j: number, out?: Edge) {
   const incoming = net[i]?.find((e) => e.to === j);
   if (incoming && (incoming.approach ?? -1) >= 0)

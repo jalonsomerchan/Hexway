@@ -42,6 +42,7 @@ export function normalize(e: Edge) {
   if (e.type === 5) e.lanes = Math.max(1, Math.min(2, e.lanes));
   if (e.type === 15) e.mask &= 15;
   if (e.type === 20) e.lanes = Math.max(0, Math.min(1, e.lanes));
+  if (e.type === 25) Object.assign(e,{lanes:Math.max(0,Math.min(1,e.lanes)),speed:Math.min(30,e.speed),mask:e.mask&51,passing:false,climb:false,median:false,rev:false,aux:0,ring:0,turbo:false});
   if (
     e.climb &&
     (e.lanes !== 2 || ![3, 5, 17, 19, 22].includes(e.type) || e.rev)
@@ -99,6 +100,8 @@ export function problem(net: Net) {
       )
     )
       return "El carril de lentos requiere dos carriles compatibles en el mismo sentido.";
+    if (es.some(a=>a.type===25 && (a.lanes>1 || a.lanes<0 || a.speed>30 || (a.mask&~51)!==0 || a.limits.some(v=>v>30) || a.passing || a.climb || a.median || a.rev || a.aux || a.ring)))
+      return "Peatonal · máximo 30 km/h, un carril por sentido y prioridad peatonal, sin camiones ni autobuses.";
     if (es.some((a) => a.type === 20 && (a.lanes > 1 || a.lanes < 0)))
       return "Los caminos de tierra admiten un único carril por sentido.";
     if (es.some((a) => a.turbo && a.ring !== 2))
@@ -229,7 +232,7 @@ export function ring(
   if (
     !old ||
     edges.length < 2 ||
-    edges.some((e) => [6, 8, 9, 24].includes(e.type))
+    edges.some((e) => [6, 8, 9, 24, 25].includes(e.type))
   )
     return {
       next: net,

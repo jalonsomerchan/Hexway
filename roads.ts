@@ -1,3 +1,4 @@
+import { cityRoadType, urbanTiles, urbanRestriction, PEDESTRIAN_STREET } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { equipmentDefaults, variableCap, guidanceFactor } from "./equipment.ts";
 import {
@@ -16,9 +17,9 @@ export const defaults = (type: number) => ({
   type,
   lanes: c.lanes[type],
   speed: c.speed[type],
-  mask: [8, 9, 10, 6, 15, 23, 24].includes(type)
+  mask: [8, 9, 10, 6, 15, 23, 24, 25].includes(type)
     ? (
-        { 8: 32, 9: 16, 10: 8, 6: 15, 15: 15, 23: 15, 24: 15 } as Record<
+        { 8: 32, 9: 16, 10: 8, 6: 15, 15: 15, 23: 15, 24: 15, 25: 51 } as Record<
           number,
           number
         >
@@ -35,7 +36,7 @@ export const defaults = (type: number) => ({
   red: 5,
   access: ![6, 17, 18, 23, 24].includes(type),
   parking: type === 0,
-  sidewalk: [0, 2, 16].includes(type),
+  sidewalk: [0, 2, 16, 25].includes(type),
   median: [4, 6, 18, 23, 24].includes(type),
   bump: false,
   radar: false,
@@ -63,8 +64,11 @@ export function plan(
   end: number,
   type: number,
   cheap = false,
+  zoning = false,
 ) {
+  const cells = zoning ? urbanTiles(w) : undefined;
   if (w.t[start] === 7 || w.t[end] === 7) return [];
+  if (cells && (cityRoadType(w,cells,start,start,type) === null || cityRoadType(w,cells,end,end,type) === null)) return [];
   if (start === end) return [start];
   let heap = new Heap(),
     g = new Map([[start, 0]]),
@@ -83,13 +87,15 @@ export function plan(
     if (d !== g.get(i)) continue;
     for (let j of near(i)) {
       if (j < 0 || X(j) >= w.n || Y(j) >= w.n || w.t[j] === 7) continue;
+      const actual = cells ? cityRoadType(w,cells,i,j,type) : type;
+      if (actual === null) continue;
       let a =
-        d + (cheap ? cost(type, w.t[j]) : 1 + cost(type, w.t[j]) * 0.00001);
+        d + (cheap ? cost(actual, w.t[j]) : 1 + cost(actual, w.t[j]) * 0.00001);
       if (a < (g.get(j) ?? Infinity)) {
         g.set(j, a);
         prev.set(j, i);
         heap.push([
-          a + dist(j, end) * (cheap ? Math.min(c.price[type], 600) : 1),
+          a + dist(j, end) * (cheap ? Math.min(c.price[type], ...(zoning ? [c.price[2]] : []), 600) : 1),
           j,
           a,
         ]);
@@ -98,7 +104,11 @@ export function plan(
   }
   return [];
 }
-export function build(w: World, net: Net, path: number[], type: number) {
+export function build(w: World, net: Net, path: number[], type: number, zoning = false) {
+  const cells = zoning ? urbanTiles(w) : undefined;
+  const effective = path.slice(1).map((v,a)=>cells ? cityRoadType(w,cells,path[a],v,type) : type);
+  if (effective.some(k=>k===null)) return {next:net,total:0,time:0,special:0,urbanCount:0,error:urbanRestriction};
+  const urbanCount = effective.filter(k=>k===2 && k!==type).length;
   let next = { ...net },
     total = 0,
     time = 0,
@@ -110,10 +120,11 @@ export function build(w: World, net: Net, path: number[], type: number) {
     k: number,
     price: number,
     reverse: boolean,
+    selected: number,
   ) {
     let edges = next[i] ?? [],
       old = edges.find((e) => e.to === j);
-    if (old?.type === k && (![1, 15].includes(type) || !!old.lanes !== reverse))
+    if (old?.type === k && (![1, 15].includes(selected) || !!old.lanes !== reverse))
       return;
     let e = { ...defaults(k), to: j, paid: price, ground: w.t[i % layer] };
     if (edges[0]?.ring) {
@@ -122,7 +133,7 @@ export function build(w: World, net: Net, path: number[], type: number) {
       e.turbo = edges[0].turbo;
     }
     if (next[j]?.[0]?.ring) e.approach = 2;
-    if ((type === 1 || type === 15) && reverse) e.lanes = 0;
+    if ((selected === 1 || selected === 15) && reverse) e.lanes = 0;
     total += price;
     next[i] = [...edges.filter((a) => a.to !== j), e];
   }
@@ -132,13 +143,14 @@ export function build(w: World, net: Net, path: number[], type: number) {
       i = u + (a > 1 ? level : 0),
       j = v + (a < path.length - 1 ? level : 0),
       t = w.t[v],
-      k = isMotorway(type) || type === 15 ? type : kind(type, t);
+      selected = effective[a-1]!,
+      k = isMotorway(selected) || selected === 15 ? selected : kind(selected, t);
     if ([11, 12, 13].includes(k)) special++;
     time += (3600 * c.km) / (c.speed[k] * surfaceSlope({ type: k, ground: t }));
-    put(i, j, k, cost(type, t), false);
-    put(j, i, k, a === 1 && !net[u] ? cost(type, w.t[u]) : 0, true);
+    put(i, j, k, cost(selected, t), false, selected);
+    put(j, i, k, a === 1 && !net[u] ? cost(selected, w.t[u]) : 0, true, selected);
   }
-  return { next, total, time, special };
+  return { next, total, time, special, urbanCount, error: "" };
 }
 export function upkeep(net: Net) {
   let sum = 0;
@@ -166,7 +178,7 @@ export function limit(e: Edge, v: number, angle = 0) {
   );
 }
 export function walkable(e: Edge) {
-  return !!(e.mask & 32) && (e.type === 8 || (e.sidewalk && !e.barrier));
+  return !!(e.mask & 32) && (e.type === 8 || e.type === PEDESTRIAN_STREET || (e.sidewalk && !e.barrier));
 }
 export function route(
   net: Net,
@@ -323,3 +335,6 @@ export function panelAlert(
   }
   return 0;
 }
+
+export const planCityRoad = (w: World,start:number,end:number,type:number,cheap=false) => plan(w,start,end,type,cheap,true);
+export const buildCityRoad = (w: World,net:Net,path:number[],type:number) => build(w,net,path,type,true);

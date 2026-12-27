@@ -38,6 +38,7 @@ export type ConstructionPlan = {
 export const constructionRate: Record<number, number> = {
   20: 0,
   21: 0.45,
+  25: 0.6,
   2: 0.75,
   19: 1.15,
   22: 1.8,

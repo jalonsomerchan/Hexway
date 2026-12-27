@@ -124,3 +124,29 @@ el mando ante el navegador, suéltalo y púlsalo de nuevo.
 Pruebas: `npm test` y `npm run gamepad-smoke` (servidor Vite iniciado).
 El segundo emula un mando estándar en Chromium a 1280 × 800; no equivale
 a validación en una Steam Deck física.
+
+### Calles de las ciudades
+
+Los centros urbanos disponen de una red municipal inicial en partidas nuevas:
+dos ejes urbanos orientados hacia la ciudad vecina y calles de prioridad
+peatonal que enlazan pequeñas manzanas. La red es determinista, se adapta al
+terreno y no conecta ciudades entre sí. Las calles existentes se entregan sin
+coste inicial ni valor de reventa; sus ampliaciones se pagan normalmente.
+
+En el radio urbano (6 hexágonos, excluidos agua y reservas), resaltado al
+construir, solo se crean nuevas calles Urbanas, Peatonales o sendas de peatones.
+Al trazar una carretera interurbana entre ciudades, sus tramos urbanos se
+adaptan automáticamente a **Urbana**; el panel indica cuántos tramos cambian
+de tipo y calcula el coste real. Las autovías/autopistas y las estructuras
+especiales deben quedar fuera del perímetro y no pueden entrar mediante un
+enlace predefinido o una modificación en bloque. Las circunvalaciones
+automáticas ofrecen radios exteriores (7, 8 y 10).
+
+La calle **Peatonal** (ID 25, 70 monedas/hex, máximo 30 km/h) es una vía de
+prioridad peatonal con un carril por sentido, acceso local de coches y
+furgonetas, bicicletas y peatones; excluye camiones y autobuses. Se conserva
+la antigua senda únicamente peatonal (ID 8, 6 km/h) en Estructuras.
+El presupuesto inicial y los guardados existentes no se alteran:
+las carreteras antiguas se mantienen y las restricciones afectan a nuevas
+obras y cambios de tipo. Tener calles locales no equivale a conectar una
+ciudad con otra ni otorga objetivos o subvenciones.

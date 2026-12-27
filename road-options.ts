@@ -1,3 +1,4 @@
+import { urbanTiles, urbanSegment, urbanRestriction } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { problem, ring, segment, updatePair } from "./mobility.ts";
 import { build, side, type Edge, type Net } from "./roads.ts";
@@ -10,7 +11,7 @@ const reject = (net: Net, error: string): Result => ({
   error,
 });
 function checked(result: { next: Net; total: number }): Result {
-  return { ...result, error: problem(result.next) };
+  return { ...result, error: ("error" in result ? String(result.error) : "") || problem(result.next) };
 }
 export function auxEligible(net: Net, i: number, e: Edge, mode: number) {
   if (!isMotorway(e.type) || !e.lanes || !mode) return false;
@@ -161,7 +162,7 @@ export function serviceParallel(
       net,
       "El margen seleccionado ya tiene otra carretera. Conéctala manualmente.",
     );
-  return checked(build(w, net, service, 2));
+  return checked(build(w, net, service, 2, true));
 }
 export function bypassRing(
   w: World,
@@ -179,6 +180,9 @@ export function bypassRing(
       a = near(a)[dir];
       path.push(a);
     }
+  const urban = urbanTiles(w);
+  if (path.slice(1).some((j,k)=>urbanSegment(urban,path[k],j)))
+    return reject(net, urbanRestriction + " Aumenta el radio de la circunvalación.");
   if (
     path.at(-1) !== path[0] ||
     path.some(
@@ -202,5 +206,5 @@ export function bypassRing(
       net,
       "La circunvalación sustituiría una carretera existente. Usa el trazado manual.",
     );
-  return checked(build(w, net, path, 23));
+  return checked(build(w, net, path, 23, true));
 }

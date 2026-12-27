@@ -18,6 +18,8 @@ import {
 
 const w = generate(0, 128);
 w.t.fill(0);
+// Generic interchange geometry is tested outside municipal zones.
+w.cities = [];
 const center = id(60, 60);
 const row = Array.from({ length: 16 }, (_, k) => center + k);
 const car = (id, v, p, k = 0, x = 0) => ({
@@ -183,9 +185,10 @@ test("travesía, variante y circunvalación tienen perfiles y accesos distintos"
     ...w,
     cities: [{ i: center, pop: 1000, name: "Test", type: 0 }],
   };
-  const r = bypassRing(world, {}, center, 4);
+  assert.match(bypassRing(world, {}, center, 4).error,/Dentro de la ciudad/);
+  const r = bypassRing(world, {}, center, 8);
   assert.equal(r.error, "");
-  assert.equal(Object.keys(r.next).length, 24);
+  assert.equal(Object.keys(r.next).length, 48);
   assert.equal(problem(r.next), "");
   assert.ok(
     Object.values(r.next).every(
@@ -195,8 +198,8 @@ test("travesía, variante y circunvalación tienen perfiles y accesos distintos"
     ),
   );
   const reserve = { ...world, t: world.t.slice() };
-  reserve.t[center + 4] = 7;
-  assert.ok(bypassRing(reserve, {}, center, 4).error);
+  reserve.t[center + 8] = 7;
+  assert.ok(bypassRing(reserve, {}, center, 8).error);
 });
 
 test("convertir un cruce en turbo sustituye controles previos por ceda y conserva el acceso nuevo", () => {

@@ -1,3 +1,4 @@
+import { urbanTiles } from "./urban-zones.ts";
 import { pavement } from "./paving.ts";
 import { type World, id, xy, rand, dist, near } from "./world.ts";
 import { type Net } from "./roads.ts";
@@ -115,6 +116,7 @@ export function sector(
   c.scale(scale, scale);
   c.fillStyle = "#b8df91";
   c.fillRect(0, 0, 512, 444);
+  const urban = urbanTiles(w);
   let towns = w.cities.filter((a) => dist(a.i, id(bx + 8, by + 8)) < 23);
   for (let pass = 0; pass < 2; pass++)
     for (let y = by - 2; y < by + 19; y++)
@@ -160,6 +162,8 @@ export function sector(
             });
           if (grid) {
             hex(c, u, v, 18.48);
+            if (urban.has(i)) { c.fillStyle = "#f4d28f44"; c.fill(); }
+
             c.strokeStyle = "#35695244";
             c.lineWidth = 0.85;
             c.stroke();
@@ -169,7 +173,7 @@ export function sector(
         if (!quality && t !== 0) continue;
         c.save();
         c.translate(u, v);
-        let city = towns.find(
+        let city = urban.has(i) && towns.find(
           (a) =>
             dist(i, a.i) <= Math.min(6, 2.7 + a.pop / 1000) ||
             (dist(i, a.i) <= Math.min(10, 4 + a.pop / 1000) &&

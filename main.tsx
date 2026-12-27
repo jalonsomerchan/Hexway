@@ -1,3 +1,5 @@
+import { urbanTiles, urbanConstructionProblem, urbanRestriction, PEDESTRIAN_STREET } from "./urban-zones";
+import { initialUrbanNetwork } from "./urban";
 import { roadCatalog, structureCatalog, isMotorway } from "./config.ts";
 import { CityModal, CityDirectory } from "./city-modal";
 import type { CityActive } from "./city-stats";
@@ -83,8 +85,8 @@ import {
 } from "./world";
 import { cfg, names, vehicles, terrain } from "./config";
 import {
-  build,
-  plan,
+  buildCityRoad as build,
+  planCityRoad as plan,
   upkeep,
   defaults,
   side,
@@ -223,6 +225,7 @@ function run(
   scenario = 0,
 ) {
   worker?.terminate();
+  if (!s && !home) net = initialUrbanNetwork(w);
   history = [];
   future = [];
   board.reset(w, net, home);
@@ -389,14 +392,14 @@ function run(
     worker.postMessage({ save: true });
     if (!s)
       notify(
-        "Une los puntos de dos ciudades con la herramienta de carreteras.",
+        "Las ciudades ya tienen calles. Une sus accesos con carreteras interurbanas.",
       );
   }
 }
 let leave = () => {};
 function demo(seed = 0) {
   let w = generate(seed, 128),
-    net: Net = {},
+    net: Net = initialUrbanNetwork(w),
     a = w.cities;
   for (let [i, j] of [
     [0, 1],
@@ -423,13 +426,13 @@ function send(command: Command) {
   worker.postMessage({ command, save: true });
 }
 function preview(net: Net, cost: number, anchor?: number, title?: string) {
-  const issue = problem(net);
+  const issue = problem(net) || urbanConstructionProblem(board.w, board.net, net);
   if (issue) return notify(issue);
   if (!cost && anchor === undefined) return change(net, cost);
   set({ pending: { net, cost, anchor, title } });
 }
 function change(net: Net, cost: number, record = true, construction = record) {
-  const issue = problem(net);
+  const issue = problem(net) || urbanConstructionProblem(board.w, board.net, net);
   if (issue && record) return notify(issue);
   if (!game.free && get().state.cash < cost && cost > 0)
     return notify("Presupuesto insuficiente");
@@ -495,7 +498,7 @@ function select(i: number, drag = false, endpointOnly = false) {
     let edges = board.net[i],
       speed = get().brush;
     if (edges?.some((a) => a.speed !== speed))
-      change({ ...board.net, [i]: edges.map((a) => ({ ...a, speed })) }, 0);
+      change({ ...board.net, [i]: edges.map((a) => ({ ...a, speed: a.type === PEDESTRIAN_STREET ? Math.min(30,speed) : speed })) }, 0);
     return;
   }
   if (t === 1) {
@@ -506,14 +509,14 @@ function select(i: number, drag = false, endpointOnly = false) {
       // A third tap changes the destination; it never creates intermediate waypoints.
       if (!path.length || i === path[0]) return set({ path: [i] });
       const p = plan(board.w, path[0], i, road, cheap);
-      if (!p.length) return notify("Sin trazado viable");
+      if (!p.length) return notify("Sin trazado viable. " + urbanRestriction);
       return set({ path: p });
     }
     if (!path.length || (!drag && path.length > 1)) return set({ path: [i] });
     if (path.includes(i))
       return set({ path: path.slice(0, path.indexOf(i) + 1) });
     let p = plan(board.w, path.at(-1)!, i, road, cheap);
-    if (!p.length) return notify("Sin trazado viable");
+    if (!p.length) return notify("Sin trazado viable. " + urbanRestriction);
     set({ path: [...path, ...p.slice(1)] });
   } else {
     let level = [0, 1, 2].find((k) => board.net[i + k * layer]) ?? 0;
@@ -1068,7 +1071,7 @@ function Roads() {
   if ([2, 19, 22].includes(road) && profile && path.length > 1) {
     const plan = updatePair(
       b.next,
-      path.slice(1).map((j, k) => [path[k], j]),
+      path.slice(1).map((j, k) => [path[k], j]).filter(([i,j])=>b.next[i]?.some(e=>e.to===j && e.type===road)),
       { lanes: outbound, rev: false, passing: true },
       { lanes: inbound, rev: false, passing: true },
     );
@@ -1087,8 +1090,8 @@ function Roads() {
           path.flatMap((i) => [i, i + layer, i + 2 * layer]),
         )
       : undefined;
-  const canBuild = (cost: number) => free || state.cash >= cost;
-  const confirmRoad = () => change(b.next, b.total);
+  const canBuild = (cost: number) => !b.error && (free || state.cash >= cost);
+  const confirmRoad = () => { if (b.error) return notify(b.error); change(b.next, b.total); };
   const confirmCircle = () => change(circle.next, circle.total);
   return (
     <>
@@ -1201,6 +1204,9 @@ function Roads() {
             {roadProfile(road).description}
           </small>
         )}
+        <small className="urban-rule">Zona urbana: solo Urbana y Peatonal (30 km/h). Las conexiones interurbanas pasan a Urbana al entrar en ciudad.</small>
+        {!!b.urbanCount && <small className="urban-rule">{b.urbanCount} tramos de tipo Urbana (incluido en el coste).</small>}
+        {b.error && <small className="danger">{b.error}</small>}
         {!free && state.region.tier < 2 && (
           <small>
             Desbloqueos:{" "}
@@ -1297,14 +1303,14 @@ function Roads() {
           cancel={() => set({ path: [] })}
           confirm={confirmCircle}
         />
-      ) : road !== 14 && path.length > 1 ? (
+      ) : road !== 14 && path.length > 1 && !b.error ? (
         <BuildBubble
           board={board}
           anchor={path[Math.floor(path.length / 2)]}
-          title={names[road]}
+          title={b.urbanCount ? names[road] + " · " + b.urbanCount + " tramos urbanos" : names[road]}
           cost={b.total}
           length={(path.length - 1) * cfg.km}
-          speed={cfg.speed[road]}
+          speed={b.urbanCount ? undefined : cfg.speed[road]}
           works={works}
           canBuild={canBuild(b.total)}
           cancel={() => set({ path: [] })}
@@ -1447,6 +1453,7 @@ function Inspector() {
         <button
           onClick={() => {
             tool(1);
+            if (urbanTiles(board.w).has(cell)) set({road:2});
             select(cell);
           }}
         >
@@ -1622,12 +1629,12 @@ function Inspector() {
               {j ? "Límite (km/h)" : "Carriles de salida"} · {e[k]}
               <input
                 type="range"
-                disabled={!j && (isMotorway(e.type) || e.rev)}
+                disabled={!j && (isMotorway(e.type) || e.rev || e.type === PEDESTRIAN_STREET)}
                 min={j ? 5 : e.type === 5 ? 1 : 0}
                 max={
                   j
-                    ? 130
-                    : e.type === 20
+                    ? e.type === PEDESTRIAN_STREET ? 30 : 130
+                    : e.type === 20 || e.type === PEDESTRIAN_STREET
                       ? 1
                       : [5, 6, 17, 18, 19, 21, 22, 23, 24].includes(e.type)
                         ? 2
@@ -2142,6 +2149,7 @@ function Game() {
       ) : t === 6 ? (
         <Batch
           {...common}
+          w={w}
           ops={s.ops}
           s={get().batch}
           set={(batch) => set({ batch })}
