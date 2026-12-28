@@ -34,9 +34,10 @@ export function settle(s: Ledger, _w: World, free: boolean, maint: number) {
   settleSafety(s, free);
   if (!free) {
     let gain = c.income + s.served.length * 50;
-    s.cash += gain - maint;
+    const assistance=(s.ops.assistanceTeams??0)*c.assistanceWeekly;
+    s.cash += gain - maint - assistance;
     s.earned += gain;
-    s.spent += maint;
+    s.spent += maint + assistance;
     s.bad = s.cash < 0 || s.weekly < s.failed * 0.05 ? s.bad + 1 : 0;
   }
   s.week++;

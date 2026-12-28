@@ -1,0 +1,17 @@
+.incident-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid rgba(255,199,92,.42);background:rgba(14,39,48,.85);border-radius:14px;color:#eff8f8;margin:8px 0}
+.incident-title{display:flex;align-items:center;gap:7px;min-width:0}
+.incident-title>strong,.incident-title>b{flex:1}
+.incident-title>svg,.incident-road-state>svg{color:#ffd47d;flex-shrink:0}
+.incident-title>button{margin-left:auto;font-size:.75rem;min-height:36px}
+.incident-card progress{width:100%;height:8px;accent-color:#e5b957}
+.incident-card button{min-height:42px}
+.incident-primary,.incident-link{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;font-weight:800}
+.inspector .incident-primary{background:#087e68;border:1px solid #68d2a3;color:#fff}
+.incident-primary small{color:#e0ffeb}
+.incident-road-state{display:flex;gap:6px;align-items:center}
+.incident-reward,.assistance-teams{border:1px solid #446069;border-radius:10px;padding:9px;display:grid;gap:6px}
+.incident-reward .row,.assistance-teams .row{justify-content:space-between;align-items:center}
+.incident-reward .row b{flex:1}
+.assistance-teams button{min-width:44px}
+.incident-center{border-color:#406d67}
+.incident-card small{line-height:1.35;overflow-wrap:anywhere}

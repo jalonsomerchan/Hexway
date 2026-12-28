@@ -1,7 +1,7 @@
 import { urbanTiles, urbanSegment } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { roadProfile, roadSafetyGrade } from "./road-classes";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { equip, equipmentCosts, type EquipmentPatch } from "./equipment";
 import "./equipment.css";
 import type { ConstructionPlan } from "./construction";
@@ -9,6 +9,11 @@ import { Check, X, Shield, Gauge } from "lucide-react";
 import { cfg as c, names } from "./config";
 import type { Board } from "./board";
 import { straightPosition } from "./geometry";
+import {
+  placeBuildConfirmation,
+  type Point,
+  type Segment,
+} from "./build-confirmation.ts";
 import { xy, dist, layer, type World } from "./world";
 import { type Net, type Edge } from "./roads";
 import type { Ops } from "./operations";
@@ -39,56 +44,79 @@ export function BuildBubble({
   confirm: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0,
-      last = "";
+      last = "",
+      lastCheck = -100;
     function place() {
-      const signature = [
-        board.x,
-        board.y,
-        board.z,
-        board.previewX,
-        innerWidth,
-        innerHeight,
-      ].join();
-      if (box.current && signature !== last) {
-        last = signature;
-        const [u, v] = straightPosition(board.net,anchor) ?? xy(anchor);
-        const projected = board.path.includes(anchor) ? board.previewX ?? u : u;
-        const x = (projected - board.left) * board.z,
-          y = (v - board.top) * board.z;
-        const el = box.current;
-        const px = Math.max(
-          el.offsetWidth / 2 + 8,
-          Math.min(innerWidth - el.offsetWidth / 2 - 8, x),
-        );
-        const panel = document
-          .querySelector(".roads,.toolbox")
-          ?.getBoundingClientRect();
-        const lower = Math.min(
-          innerHeight - 80,
-          (panel?.top ?? innerHeight) - 8,
-        );
-        const upper = innerHeight < 600 ? 54 : 72;
-        const top = Math.max(
-          upper,
-          Math.min(lower - el.offsetHeight - 8, y - el.offsetHeight - 14),
-        );
-        el.style.left = px + "px";
-        el.style.top = top + "px";
-        el.style.setProperty(
-          "--tail",
-          Math.max(
-            14,
-            Math.min(el.offsetWidth - 14, x - px + el.offsetWidth / 2),
-          ) + "px",
-        );
-        el.classList.toggle(
-          "offscreen",
-          x < 0 || x > innerWidth || y < 0 || y > innerHeight,
-        );
-      }
+      const now = performance.now();
       frame = requestAnimationFrame(place);
+      if (now - lastCheck < 50) return;
+      lastCheck = now;
+      const el = box.current;
+      if (el) {
+        const obstacles = Array.from(
+          document.querySelectorAll(
+            ".hud,.dock,.roads,.toolbox,.inspector,.alerts,.goal,.zoom,.msg,.hint,.mini",
+          ),
+        )
+          .map((node) => node.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.height > 0)
+          .map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
+        const signature = [
+          board.x,
+          board.y,
+          board.z,
+          board.previewX,
+          innerWidth,
+          innerHeight,
+          el.offsetWidth,
+          el.offsetHeight,
+          board.path.join(","),
+          board.preview?.links.join(";"),
+          board.preview?.remove.join(";"),
+          board.preview?.bad.join(";"),
+          board.preview?.rounds.join(","),
+          JSON.stringify(obstacles),
+        ].join("|");
+        if (signature !== last) {
+          last = signature;
+          function point(i: number, projected = false): Point {
+            const [u, v] = straightPosition(board.net, i) ?? xy(i);
+            return [
+              ((projected ? (board.previewX ?? u) : u) - board.left) * board.z,
+              (v - board.top) * board.z,
+            ];
+          }
+          const path = board.path.map((i) => point(i, true));
+          const center = point(anchor, board.path.includes(anchor));
+          const segments: Segment[] = path.slice(1).map((p, k) => [path[k], p]);
+          const endpoints: Point[] = [center];
+          if (path.length) endpoints.push(path[0], path[path.length - 1]);
+          for (const [a, b] of [
+            ...(board.preview?.links ?? []),
+            ...(board.preview?.remove ?? []),
+            ...(board.preview?.bad ?? []),
+          ])
+            segments.push([point(a), point(b)]);
+          for (const i of board.preview?.rounds ?? []) endpoints.push(point(i));
+          const rect = placeBuildConfirmation({
+            screen: { x: 0, y: 0, w: innerWidth, h: innerHeight },
+            width: el.offsetWidth,
+            height: el.offsetHeight,
+            anchor: center,
+            segments,
+            protectedPoints: endpoints,
+            clearance: Math.max(
+              14,
+              board.z * (board.roadType === 14 ? 1.4 : 0.65),
+            ),
+            obstacles,
+          });
+          el.style.left = rect.x + "px";
+          el.style.top = rect.y + "px";
+        }
+      }
     }
     place();
     return () => cancelAnimationFrame(frame);
@@ -108,20 +136,25 @@ export function BuildBubble({
       </div>
       {!!works?.duration && (
         <small>
-          Obras · {works.duration} s ·{" "}
-          {works.closed ? `${works.closed} cerrados` : ""}
-          {works.partial
-            ? `${works.closed ? " · " : ""}${works.partial} parciales`
-            : ""}
+          Obras · {works.duration} s
+          {works.closed ? ` · ${works.closed} cerrados` : ""}
+          {works.partial ? ` · ${works.partial} parciales` : ""}
         </small>
       )}
       {works && !works.duration && <small>Construcción inmediata</small>}
-      {!canBuild && <small>Presupuesto insuficiente</small>}
+      {!canBuild && (
+        <small className="build-budget-warning">Presupuesto insuficiente</small>
+      )}
       <div className="row">
         <button onClick={cancel} aria-label="Cancelar construcción">
           <X size={18} />
         </button>
-        <button data-pad-default className="active" disabled={!canBuild} onClick={confirm}>
+        <button
+          data-pad-default
+          className="active"
+          disabled={!canBuild}
+          onClick={confirm}
+        >
           <Check size={18} /> Construir
         </button>
       </div>

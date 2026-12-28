@@ -1,3 +1,4 @@
+import { IncidentPanel, IncidentCenter } from "./incidents-ui";
 import { generatedCorridor } from "./generated-roads";
 import { verticalTrace, verticalGesture, verticalAlignment } from "./vertical-roads";
 import { pivot } from "./geometry";
@@ -346,10 +347,12 @@ function run(
         track("accident");
         notify(
           d.s.ops.safety.lastCause +
-            " · accidente" +
+            " · pulsa el aviso para gestionar" +
             (game.free ? "" : " · −" + d.s.ops.safety.lastLoss + " monedas"),
         );
       }
+      if ((d.s.ops.responseBonuses??0)>(get().state.ops.responseBonuses??0))
+        notify("Tráfico mantenido durante incidencia · +"+(d.s.ops.responseBonuses-get().state.ops.responseBonuses)+" monedas");
       if (d.s.ops.safety.bonus > get().state.ops.safety.bonus)
         notify("Objetivo de seguridad · +" + cfg.safetyBonus + " monedas");
       if (d.s.ops.goals.won.length > get().state.ops.goals.won.length)
@@ -1350,6 +1353,7 @@ function Inspector() {
   const roadWear=e?Math.max(get().state.ops.stats[i+"-"+e.to]?.wear??0,
     get().state.ops.stats[e.to+"-"+i]?.wear??0):0;
   const repairPending=e&&get().state.ops.incidents.some(a=>pair(a.i,a.j)===pair(i,e.to));
+  const activeIncident=e&&get().state.ops.incidents.find(a=>a.kind!==2&&pair(a.i,a.j)===pair(i,e.to));
   function patch(p: Partial<Rules>) {
     let next = { ...net },
       price = 0;
@@ -1409,6 +1413,7 @@ function Inspector() {
           <X />
         </button>
       </header>
+      {activeIncident && <IncidentPanel ev={activeIncident} net={net} o={get().state.ops} time={get().state.time} cash={get().state.cash} free={game.free} send={send}/>}
       {facility && (
         <FacilityCard
           f={facility}
@@ -2032,6 +2037,7 @@ function Game() {
           ))}
         {Object.keys(s.ops.stats)
           .filter((k) => s.ops.stats[k].queue >= 5)
+          .sort((a,b)=>s.ops.stats[b].queue-s.ops.stats[a].queue)
           .slice(0, 1)
           .map((k) => (
             <button
@@ -2083,7 +2089,7 @@ function Game() {
           >
             {ev.project !== undefined
               ? `Obra · ${links} tramo${links === 1 ? "" : "s"}`
-              : titles[ev.kind]}{" "}
+              : ev.kind!==2 ? titles[ev.kind]+" · Gestionar" : titles[ev.kind]}{" "}
             ·{" "}
             {Math.max(
               0,
@@ -2219,6 +2225,10 @@ function Game() {
               <X />
             </button>
           </header>
+          <IncidentCenter w={w} net={board.net} o={s.ops} time={s.time} cash={s.cash} free={free} send={send}
+            focus={(i,j)=>{tool(4);focus(i);set({cell:i%layer,level:Math.floor(i/layer),index:Math.max(0,board.net[i]?.findIndex(e=>e.to===j)??0)});}}
+            riskMap={()=>{set({mode:14});board.mode=14;board.overlay=true;}}
+            queueMap={()=>{set({mode:4});board.mode=4;board.overlay=true;}}/>
           <CityDirectory w={w} open={openCity} />
           <SafetyStats o={s.ops} free={free} />
           <RegionStats
@@ -2241,8 +2251,9 @@ function Game() {
             Ingresos: s.earned,
             Gastos: s.spent,
             "Mantenimiento semanal": maint,
+            "Asistencia semanal": (s.ops.assistanceTeams??0)*cfg.assistanceWeekly,
             "Previsión semanal":
-              cfg.income + 50 * s.served.length + cfg.fare * s.weekly - maint,
+              cfg.income + 50 * s.served.length + cfg.fare * s.weekly - maint - (s.ops.assistanceTeams??0)*cfg.assistanceWeekly,
           }).map(([l, a]) => (
             <label key={l}>
               {l}
@@ -2307,7 +2318,7 @@ function Game() {
                 ? "Verde ≤30 · Amarillo ≤50 · Naranja ≤90 · Azul >90 km/h · Acércate para leer cifras"
                 : mode === 13
                   ? "Verde <5% · amarillo 5–20% · rojo >20% · gris sin muestras"
-                  : "Verde bajo · amarillo moderado · rojo alto · gris sin muestras"}
+                  : "Riesgo estimado: verde bajo · amarillo moderado · rojo alto · gris sin circulación motorizada"}
             </small>
           )}
         </section>

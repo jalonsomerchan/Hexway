@@ -206,3 +206,30 @@ habitual con alternativas de uno o dos tramos rectos (incluido el eje vertical).
 Solo elige una alternativa con menos giros, con longitud como máximo un 12 %
 mayor (o dos tramos adicionales) y coste estimado como máximo un 15 % mayor.
 Las partidas existentes se cargan con su red guardada.
+
+### Gestión de incidencias y prevención
+
+Los accidentes aleatorios son mucho menos frecuentes y tienen una pérdida directa
+más baja: las colas y la saturación son el reto principal. Pulsa «Gestionar»
+en el aviso de accidente para actuar desde la ficha del tramo:
+
+- Enviar una grúa externa por 55 monedas, o usar un equipo de asistencia
+  contratado y libre sin pagar otro aviso. La policía y, en casos graves,
+  la ambulancia acuden de forma automática donde haya acceso.
+- Elegir un cierre completo o, cuando haya capacidad y sea seguro según la
+  simulación, mantener carriles abiertos. Los cortes manuales y las obras
+  siguen siendo independientes.
+- Priorizar itinerarios alternativos; los coches se desvían si existe una ruta
+  viable, sin bloquear ficticiamente el carril que permanece abierto.
+- Obtener 70/130 monedas de bonificación por una incidencia gestionada si
+  circulan al menos tres vehículos distintos durante ella. Solo se contabilizan
+  pasos reales o vehículos que efectivamente avanzan por un desvío, no clics.
+
+En Datos → Gestión de tráfico se pueden contratar hasta dos equipos por 90
+monedas por semana (prorrateo en la semana de alta), ver los atascos que requieren
+atención y abrir el mapa de riesgo preventivo. El riesgo es una estimación del
+juego basada en las condiciones actuales, no un registro de accidentes pasados.
+La configuración y las intervenciones activas se conservan al guardar.
+
+La confirmación de construcción es ahora compacta, busca espacio libre fuera del
+trazado y deja pasar la interacción con el mapa salvo en los botones de acción.

@@ -100,6 +100,7 @@ export type Car = {
   localCity?: number; // local trip, counted in city mobility rather than regional objectives
   delay?: number;
   rescue?: number;
+  incidentDetour?: number;
   visual?: number;
   passing?: Pass;
   cooldown?: number;
@@ -155,7 +156,12 @@ export class Sim {
   localPath(city: number, from: number, to: number, v: number, incoming = -1, ignoreClosures = false) {
     const net = this.localNetworks.get(city);
     if (!net || !net[from] || !net[to]) return [];
-    return route(net, from, to, v, this.load, incoming, ignoreClosures ? {} : this.blocked, this.state.ops.weather, this.state.ops.stats);
+    const blocked=ignoreClosures?{}:this.blocked;
+    if(!ignoreClosures&&v<6&&this.routingBlocked!==this.blocked){
+      const alternate=route(net,from,to,v,this.load,incoming,this.routingBlocked,this.state.ops.weather,this.state.ops.stats);
+      if(alternate.length)return alternate;
+    }
+    return route(net, from, to, v, this.load, incoming, blocked, this.state.ops.weather, this.state.ops.stats);
   }
   carPath(a: Car, from: number, to: number, incoming = -1) {
     return a.localCity === undefined ? this.path(from, to, a.v, incoming) :
@@ -175,11 +181,19 @@ export class Sim {
   }
   blocked: Record<string, number> = {};
   incidentBlocked: Record<string, number> = {};
+  routingBlocked: Record<string, number> = this.blocked;
+  trafficIncidents: import("./operations.ts").Event[] = [];
   refreshBlocked() {
     this.incidentBlocked = activeClosures(this.state.ops.incidents, this.state.time, this.net);
     this.blocked = { ...this.incidentBlocked };
     for (const k in this.state.ops.manualClosures)
       if (this.state.ops.manualClosures[k]) this.blocked[k] = 99;
+    this.routingBlocked=this.blocked;
+    this.trafficIncidents=this.state.ops.incidents.filter(e=>e.kind!==2&&e.start<=this.state.time&&this.state.time<e.end);
+    for(const ev of this.trafficIncidents)if(ev.detour){
+      if(this.routingBlocked===this.blocked)this.routingBlocked={...this.blocked};
+      this.routingBlocked[pair(ev.i,ev.j)]=99;
+    }
   }
   setRoadClosures(links: [number,number][], closed: boolean) {
     const manual = this.state.ops.manualClosures, changed = new Set<string>();
@@ -230,20 +244,33 @@ export class Sim {
     }
     refreshFacilities(this);
   }
-  divert(i: number, j: number) {
-    const affected = (p: number[], k = 0) =>
-      p.some(
-        (a, n) =>
-          n >= k &&
-          ((a === i && p[n + 1] === j) || (a === j && p[n + 1] === i)),
-      );
-    for (const [k, p] of this.cache) if (affected(p)) this.cache.delete(k);
-    for (const a of this.state.cars) {
-      if (!affected(a.p, a.k) || a.v === 5) continue;
-      const n = a.x > 0 ? a.k + 1 : a.k;
-      if (n >= a.p.length - 1) continue;
-      const r = this.carPath(a, a.p[n], a.p.at(-1)!, a.p[n - 1] ?? -1);
-      if (r.length) a.p = [...a.p.slice(0, n), ...r];
+  divert(i:number,j:number,event?:import("./operations.ts").Event) {
+    const affected=(p:number[],k=0)=>p.slice(k,-1).some((a,n)=>pair(a,p[k+n+1])===pair(i,j));
+    this.cache.clear();
+    const occupied=new Map<string,number>();
+    for(const a of this.state.cars)if(a.x<c.gap){
+      const k=[a.p[a.k],a.p[a.k+1],a.l].join("-");
+      occupied.set(k,(occupied.get(k)??0)+1);
+    }
+    for(const a of this.state.cars){
+      if(!affected(a.p,a.k)||a.v===5||a.rescue||a.arc!==undefined||a.passing)continue;
+      const n=a.x>0?a.k+1:a.k;
+      if(n>=a.p.length-1)continue;
+      const r=this.carPath(a,a.p[n],a.p.at(-1)!,a.p[n-1]??-1);
+      if(r.length<2||affected(r))continue;
+      if(a.x===0 && r[1]!==a.p[a.k+1]){
+        const e=this.net[r[0]]?.find(e=>e.to===r[1]);
+        if(!e)continue;
+        const lane=Array.from({length:e.lanes},(_,l)=>l).find(l=>l>=(this.blocked[pair(r[0],r[1])]??0)&&
+          laneOK(e,l,a.v,r.length>2?side(r[1],r[2]):-1)&&!occupied.get([r[0],r[1],l].join("-")));
+        if(lane===undefined)continue;
+        const old=[a.p[a.k],a.p[a.k+1],a.l].join("-"),next=[r[0],r[1],lane].join("-");
+        occupied.set(old,Math.max(0,(occupied.get(old)??0)-1));
+        occupied.set(next,(occupied.get(next)??0)+1);
+        a.s=0;a.l=lane;a.visual=lane;
+      }
+      a.p=[...a.p.slice(0,n),...r];
+      if(event&&event.kind!==2) a.incidentDetour=event.id;
     }
   }
   cache = new Map<string, number[]>();
@@ -297,9 +324,10 @@ export class Sim {
     let key = [a, b, v, from].join();
     if (!this.cache.has(key)) {
       if (this.cache.size >= c.cache) this.cache.clear();
+      const preferred=v<6&&this.routingBlocked!==this.blocked?route(this.net,a,b,v,this.load,from,this.routingBlocked,this.state.ops.weather,this.state.ops.stats):[];
       this.cache.set(
         key,
-        route(
+        preferred.length ? preferred : route(
           this.net,
           a,
           b,
@@ -1197,7 +1225,7 @@ export class Sim {
               s.earned += fee;
             }
           }
-          if (v !== 5) record(s.ops, a, t, e);
+          if (v !== 5) record(s.ops, a, t, e, this.trafficIncidents);
           if (e.type === 15) a.usedRamp = true;
           if (e.zone !== 63) a.usedZone = true;
           if (f) {

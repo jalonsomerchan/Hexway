@@ -273,7 +273,10 @@ test("servicios de emergencia y resolución anticipada", () => {
   const n = build(w, {}, [a, b, d], 5).next,
     s = new Sim(w, n, true);
   command(s, { action: "incident", value: 2, i: b, j: d });
-  assert.equal(s.state.ops.dispatch.length, 3);
+  assert.equal(s.state.ops.dispatch.length, 2);
+  assert.ok(s.state.ops.dispatch.every(a=>a.v!==8));
+  command(s,{action:"incidentTow",incidentId:s.state.ops.incidents[0].id,value:0});
+  assert.equal(s.state.ops.dispatch.length,3);
   advance(s, 160);
   assert.equal(s.state.done, 0);
   assert.ok(s.state.ops.incidents[0].end < cfg.major);

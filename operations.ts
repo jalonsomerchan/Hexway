@@ -33,6 +33,13 @@ export type Event = {
   loss?: number;
   project?: number; // capital works sharing the same finish time
   started?: boolean;
+  managed?: boolean; // player made an active intervention
+  interactive?: boolean; // new incidents use manual tow dispatch
+  tow?: "team" | "external";
+  towDue?: number; // local response when no reachable dispatch base exists
+  detour?: boolean;
+  flowIds?: number[]; // bounded, distinct vehicles actually served during the incident
+  rerouted?: number;
 };
 export type Metric = {
   day: number;
@@ -58,6 +65,7 @@ export type Command = {
   value: number;
   cause?: string;
   links?: [number, number][];
+  incidentId?: number;
 };
 export function operations() {
   return {
@@ -75,6 +83,9 @@ export function operations() {
     manualClosures: {} as Record<string, boolean>,
     stats: {} as Record<string, Metric>,
     resolved: 0,
+    assistanceTeams: 0,
+    responseBonuses: 0,
+    incidentTraffic: 0,
     lastCrash: 0,
     incidentId: 0,
     directions: {} as Record<string, { owner: number; until: number }>,
@@ -111,15 +122,64 @@ export function metric(op: Ops, i: number, j: number, t: number) {
   }
   return m;
 }
+export function activeTeams(o: Ops) {
+  return o.incidents.filter(e=>e.kind!==2 && e.tow==="team").length;
+}
+export function hireCost(time:number) {
+  return Math.max(1,Math.ceil(c.assistanceWeekly*(1-(time%c.week)/c.week)));
+}
+export function towStatus(o:Ops, ev:Event) {
+  return ev.arrived.includes(8) ? "arrived" : ev.tow !== undefined ||
+    o.dispatch.some(a=>a.rescue===ev.id && a.v===8) ? "sent" : "waiting";
+}
+export function canPartiallyOpen(net:import("./roads.ts").Net, ev:Event) {
+  const capacity=Math.max(net[ev.i]?.find(e=>e.to===ev.j)?.lanes??0,net[ev.j]?.find(e=>e.to===ev.i)?.lanes??0);
+  return capacity>1 && (ev.kind===0 || ev.arrived.includes(6) || ev.arrived.includes(8));
+}
 export function command(
   sim: Sim,
-  { action, i = 0, j = 0, value, cause, links }: Command,
+  { action, i = 0, j = 0, value, cause, links, incidentId }: Command,
 ) {
   const { state: s, net } = sim,
     o = s.ops,
     t = s.time;
   if (action === "roadClosure") {
     sim.setRoadClosures(links ?? [[i,j]], !!value);
+    return;
+  }
+  if(action==="assistanceTeams"){
+    if(!Number.isInteger(value)||value<activeTeams(o)||value<0||value>c.assistanceMax)return;
+    const cost=Math.max(0,value-o.assistanceTeams)*hireCost(t);
+    if(!sim.free&&cost>s.cash)return;
+    if(!sim.free){s.cash-=cost;s.spent+=cost;}
+    o.assistanceTeams=value;
+    return;
+  }
+  if(["incidentTow","incidentLanes","incidentDetour"].includes(action)){
+    const ev=o.incidents.find(e=>e.id===incidentId&&e.kind!==2&&e.start<=t&&t<e.end);
+    if(!ev || !net[ev.i]?.some(e=>e.to===ev.j))return;
+    if(action==="incidentTow"){
+      if(towStatus(o,ev)!=="waiting" || s.cars.some(a=>a.rescue===ev.id&&a.v===8))return;
+      const team=activeTeams(o)<o.assistanceTeams;
+      const cost=team?0:c.externalTow;
+      if(!sim.free&&s.cash<cost)return;
+      if(!sim.free){s.cash-=cost;s.spent+=cost;}
+      ev.tow=team?"team":"external";
+      ev.managed=true;
+      if(!dispatchRescue(sim,ev,8))ev.towDue=t+(team?c.teamLocalArrival:c.externalLocalArrival);
+    }else if(action==="incidentLanes"){
+      if(value!==1&&value!==99)return;
+      if(value===1&&!canPartiallyOpen(net,ev))return;
+      if(ev.closed===value)return;
+      ev.closed=value;ev.managed=true;
+      sim.refreshBlocked();sim.cache.clear();
+      if(value===99)sim.divert(ev.i,ev.j,ev);
+    }else{
+      if(value!==0&&value!==1 || !!ev.detour===!!value)return;
+      ev.detour=!!value;ev.managed=true;
+      sim.refreshBlocked();sim.cache.clear();
+      if(ev.detour)sim.divert(ev.i,ev.j,ev);
+    }
     return;
   }
   if (action === "weather" && sim.free) {
@@ -163,6 +223,8 @@ export function command(
   }
   if (existing || action === "clear" || action === "finishConstruction") return;
   const work = action === "work" || action === "later";
+  if(!work&&action!=="incident"&&action!=="random")return;
+  if(value!==1&&value!==2)return;
   if (!work && !sim.free && action !== "random") return;
   const cost = work ? c.repair * (value === 2 ? 2 : 1) : 0;
   if (!sim.free && cost > s.cash) return;
@@ -184,6 +246,8 @@ export function command(
   };
   o.incidents.push(ev);
   if (!work) {
+    ev.interactive = true;
+    ev.flowIds = [];
     o.lastCrash = t;
     ev.cause = cause ?? "Incidencia vial";
     ev.loss = c.accidentLoss[ev.kind] ?? c.accidentLoss[0];
@@ -201,53 +265,36 @@ export function command(
   if (start <= t) activate(sim, ev);
 }
 function activate(sim: Sim, ev: Event) {
-  const { i, j, closed } = ev,
-    s = sim.state;
+  const { i, j } = ev;
   ev.started = true;
-  const k = pair(i, j);
-  sim.incidentBlocked[k] = Math.max(sim.incidentBlocked[k] ?? 0, closed);
-  sim.blocked[k] = Math.max(sim.blocked[k] ?? 0, closed);
-  sim.divert(i, j);
+  sim.refreshBlocked();
+  sim.divert(i,j,ev);
   if (ev.kind === 2) return;
-  const bases = sim.w.cities.filter((b) => sim.net[b.i]);
-  for (let v of ev.kind ? [6, 7, 8] : [6, 8]) {
-    let best: number[] = [];
-    for (const b of bases) {
-      let p = sim.path(b.i, i, v);
-      if (p.length && (!best.length || p.length < best.length)) best = p;
+  // Safety services respond automatically. Recovery is a decision for the
+  // player, never an extra automatic bill. Older saves retain in-flight units.
+  for(const v of ev.kind ? [6,7] : [6]) dispatchRescue(sim,ev,v);
+}
+function dispatchRescue(sim:Sim,ev:Event,v:number) {
+  const s=sim.state;
+  let best:number[]=[];
+  for(const b of sim.w.cities) if(sim.net[b.i])
+    for(const endpoint of [ev.i,ev.j]){
+      const p=sim.path(b.i,endpoint,v);
+      if(p.length&&(!best.length||p.length<best.length)) best=p;
     }
-    if (!best.length) continue;
-    if (!sim.free) {
-      s.cash -= c.service;
-      s.spent += c.service;
-    }
-    if (best.length === 1) {
-      respond(sim, ev.id, v);
-      continue;
-    }
-    s.ops.dispatch.push({
-      id: ++s.seq,
-      p: best,
-      x: 0,
-      s: 0,
-      l: 0,
-      k: 0,
-      born: s.time,
-      v,
-      wait: 0,
-      rescue: ev.id,
-    });
-  }
+  if(!best.length)return false;
+  if(best.length===1){respond(sim,ev.id,v);return true;}
+  s.ops.dispatch.push({id:++s.seq,p:best,x:0,s:0,l:0,k:0,born:s.time,v,wait:0,rescue:ev.id});
+  return true;
 }
 export function respond(sim: Sim, id: number, v: number) {
-  const s = sim.state,
-    ev = s.ops.incidents.find((a) => a.id === id);
+  const s = sim.state, ev = s.ops.incidents.find(a=>a.id===id);
   if (!ev || ev.arrived.includes(v)) return;
   ev.arrived.push(v);
-  ev.end = Math.min(
-    ev.end,
-    Math.max(s.time + 2, ev.end - c.rescueBonus[v - 6]),
-  );
+  if(v===8 && ev.tow){
+    ev.towDue=undefined;
+    ev.end=Math.min(ev.end,s.time+(ev.tow==="team"?c.teamClearance:c.externalClearance));
+  }else ev.end=Math.min(ev.end,Math.max(s.time+2,ev.end-c.rescueBonus[v-6]));
 }
 export function hour(t: number) {
   return (((t * 7) / c.week) * 24) % 24;
@@ -279,12 +326,27 @@ export function reversible(
   } else d.until = 0;
   return !d.until && d.owner === i;
 }
-export function record(o: Ops, a: Car, t: number, edge?: Edge) {
+export function record(o: Ops, a: Car, t: number, edge?: Edge, incidents: Event[] = []) {
   const i = a.p[a.k],
     j = a.p[a.k + 1],
     m = metric(o, i, j, t);
   m.flow++;
-  if (a.v < 4 && !a.rescue) m.flowTick = (m.flowTick ?? 0) + 1;
+  if (a.v < 4 && !a.rescue) {
+    m.flowTick = (m.flowTick ?? 0) + 1;
+    for(const ev of incidents){
+      if(ev.kind===2||t<ev.start||t>=ev.end)continue;
+      const rerouted=a.incidentDetour===ev.id && pair(i,j)!==pair(ev.i,ev.j);
+      const passing=pair(i,j)===pair(ev.i,ev.j)&&a.l>=ev.closed;
+      if(!rerouted&&!passing)continue;
+      const ids=ev.flowIds??=[];
+      if(!ids.includes(a.id)&&ids.length<100){
+        ids.push(a.id);
+        o.incidentTraffic++;
+        if(rerouted)ev.rerouted=(ev.rerouted??0)+1;
+      }
+      if(rerouted)a.incidentDetour=undefined;
+    }
+  }
   m.wear = Math.min(
     100,
     m.wear +
@@ -301,6 +363,13 @@ export function tick(sim: Sim) {
   const finished: number[] = [];
   for (const ev of [...o.incidents]) {
     const { i, j } = ev;
+    if(ev.kind!==2&&t<ev.end&&ev.tow&&!ev.arrived.includes(8)){
+      if(ev.towDue!==undefined&&t>=ev.towDue)respond(sim,ev.id,8);
+      // A demolished access road can cancel a queued truck. A local recovery
+      // crew takes over instead of wasting the player's paid contract.
+      else if(ev.towDue===undefined&&!o.dispatch.some(a=>a.rescue===ev.id&&a.v===8)&&!s.cars.some(a=>a.rescue===ev.id&&a.v===8))
+        ev.towDue=t+(ev.tow==="team"?c.teamLocalArrival:c.externalLocalArrival);
+    }
     if (t >= ev.end || !sim.net[i]?.some((e) => e.to === j)) {
       if (ev.kind === 2 && t >= ev.end) {
         metric(o, i, j, t).wear = 0;
@@ -308,17 +377,26 @@ export function tick(sim: Sim) {
       }
       if (
         ev.kind !== 2 &&
+        (!ev.interactive || ev.managed) &&
+        t>=ev.end && sim.net[i]?.some(e=>e.to===j) &&
         ev.arrived.length &&
         t - ev.start < (ev.kind ? c.major : c.minor) * 0.9
       )
         o.resolved++;
+      if(ev.kind!==2&&t>=ev.end&&sim.net[i]?.some(e=>e.to===j)&&ev.managed&&(ev.flowIds?.length??0)>=c.responseTrafficTarget&&!sim.free){
+        const reward=c.responseReward[ev.kind]??0;
+        s.cash+=reward;s.earned+=reward;o.responseBonuses+=reward;
+      }
       o.incidents.splice(o.incidents.indexOf(ev), 1);
       reopened = true;
       if (ev.project !== undefined) {
         constructionFinished = true;
         finished.push(i, j);
       }
-      if (ev.kind !== 2) s.cars = s.cars.filter((a) => a.rescue !== ev.id);
+      if(ev.kind!==2){
+        s.cars=s.cars.filter(a=>a.rescue!==ev.id);
+        for(const a of s.cars)if(a.incidentDetour===ev.id)a.incidentDetour=undefined;
+      }
     } else if (t >= ev.start && !ev.started) activate(sim, ev);
   }
   if (reopened) {
@@ -510,7 +588,7 @@ export function sample(sim: Sim) {
       j = a.p[a.k + 1];
     // Saturating exposure prevents a large network from creating a crash every tick.
     const chance = Math.min(
-      0.2,
+      c.crashChanceCap,
       (c.crashChance * totalRisk) / Math.sqrt(Math.max(1, exposure)),
     );
     if (rand(sim.w.seed + Math.floor(t) * 217) < chance)
@@ -520,7 +598,7 @@ export function sample(sim: Sim) {
         j,
         value:
           rand(a.id + sim.w.seed + Math.floor(t)) <
-          Math.min(0.65, 0.12 + risk * 0.055)
+          Math.min(0.35, 0.06 + risk * 0.035)
             ? 2
             : 1,
         cause,

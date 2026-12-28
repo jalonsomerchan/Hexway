@@ -1,4 +1,5 @@
-import { intercityCenters } from "./urban-zones.ts";
+import { intercityCenters, urbanTiles } from "./urban-zones.ts";
+import { forecastRoadRisk } from "./incident-prevention.ts";
 import { SpatialIndex, roadWindow, roadComponents } from "./spatial.ts";
 import { overviewMap, overviewTerrain } from "./overview.ts";
 import { observations, posted } from "./safety";
@@ -485,6 +486,7 @@ export class Board {
       return [(x - this.left) * z, (y - this.top) * z] as const;
     };
     let labelCount = 0;
+    const urbanRisk = this.mode===14?urbanTiles(this.w):null;
     if (this.mode)
       for (let k of this.visibleKeys) {
         let i = +k,
@@ -533,13 +535,10 @@ export class Board {
                       ? 0xffbe24
                       : 0x00c993
                 : this.mode === 14
-                  ? !obs?.count
-                    ? 0x9ca5ac
-                    : obs.risk > 2.5
-                      ? 0xeb5038
-                      : obs.risk > 1
-                        ? 0xffbe24
-                        : 0x00c993
+                  ? (()=> {
+                    const risk=forecastRoadRisk(this.w,this.net,i,e,stat,this.ops.weather,!!(urbanRisk?.has(i)||urbanRisk?.has(e.to)));
+                    return !risk?0x9ca5ac:risk>2.5?0xeb5038:risk>1?0xffbe24:0x00c993;
+                  })()
                   : f > 0.66
                     ? 0xeb5038
                     : f > 0.33

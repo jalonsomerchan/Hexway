@@ -177,7 +177,7 @@ export function Advanced({
   const act = (action: string, value = 0) => send({ action, value, i, j });
   return (
     <div className="advanced">
-      {ev && (
+      {ev && ev.kind===2 && (
         <div className="warning">
           <b>
             {ev.project !== undefined
@@ -195,20 +195,6 @@ export function Advanced({
               {detour.length > 1
                 ? `Desvío disponible · ${detour.length - 1} tramos. La circulación se redirige automáticamente.`
                 : "Sin ruta alternativa. Los vehículos esperarán a la apertura si no queda un carril libre."}
-            </small>
-          )}
-          {ev.kind !== 2 && (
-            <small>
-              {ev.cause ?? "Accidente"} · pérdida directa {ev.loss ?? 0} monedas
-            </small>
-          )}
-          {ev.kind !== 2 && (
-            <small>
-              {ev.arrived.length
-                ? ev.arrived
-                    .map((v) => ["Policía", "Ambulancia", "Grúa"][v - 6])
-                    .join(" · ")
-                : "Esperando asistencia"}
             </small>
           )}
           {free && (

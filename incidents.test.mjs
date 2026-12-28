@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cfg as c } from "./config.ts";
+import { Sim } from "./sim.ts";
+import { generate,id,near } from "./world.ts";
+import { build,route } from "./roads.ts";
+import { pair,key } from "./mobility.ts";
+import { command,tick,respond,metric,record,activeTeams,hireCost,canPartiallyOpen } from "./operations.ts";
+import { settle } from "./economy.ts";
+import { migrate } from "./migration.ts";
+import { forecastRoadRisk,roadHotspots } from "./incident-prevention.ts";
+function fixture(lanes=2){
+  const w=generate(12,128);w.t.fill(0);w.cities=[];
+  const a=id(60,40),b=a+1,d=b+1,h=near(a).find(i=>near(i).includes(b));
+  let net=build(w,{},[a,b,d],lanes===2?3:19).next;
+  net=build(w,net,[a,h,b],19).next;
+  const s=new Sim(w,net,false);s.state.region.nextFacility=Infinity;
+  return {s,w,a,b,d,h,net};
+}
+function create(s,a,b,kind=1){command(s,{action:"random",value:kind,i:a,j:b,cause:"Exceso de velocidad"});return s.state.ops.incidents.at(-1);}
+const send=(s,ev,action,value=0)=>command(s,{action,value,incidentId:ev.id});
+const car=(id,p,l=0,x=0)=>({id,p,l,x,k:0,s:35,v:0,wait:0,born:0});
+test("la grúa es una decisión, coste único y respuesta contratada/local más rápida",()=>{
+  const {s,a,b}=fixture(),cash=s.state.cash,ev=create(s,a,b);
+  assert.equal(s.state.cash,cash-c.accidentLoss[0]);
+  assert.ok(s.state.ops.dispatch.every(a=>a.v!==8));
+  send(s,ev,"incidentTow");
+  assert.equal(s.state.cash,cash-c.accidentLoss[0]-c.externalTow);
+  assert.equal(ev.tow,"external");assert.equal(ev.towDue,c.externalLocalArrival);
+  const once=s.state.cash;
+  send(s,ev,"incidentTow");assert.equal(s.state.cash,once);
+  s.state.time=ev.towDue;tick(s);
+  assert.ok(ev.arrived.includes(8));assert.equal(ev.end,s.state.time+c.externalClearance);
+  const z=fixture(),t=z.s;
+  command(t,{action:"assistanceTeams",value:1});
+  assert.equal(t.state.cash,cash-hireCost(0));
+  const e=create(t,z.a,z.b);
+  const before=t.state.cash;send(t,e,"incidentTow");
+  assert.equal(t.state.cash,before);
+  assert.equal(e.tow,"team");assert.equal(e.towDue,c.teamLocalArrival);assert.equal(activeTeams(t.state.ops),1);
+  command(t,{action:"assistanceTeams",value:0});assert.equal(t.state.ops.assistanceTeams,1);
+  t.state.time=e.towDue;tick(t);
+  assert.ok(e.arrived.includes(8));assert.equal(e.end,t.state.time+c.teamClearance);
+  t.state.time=e.end;tick(t);assert.equal(activeTeams(t.state.ops),0);
+});
+test("coste semanal, contrato prorrateado, equipos limitados y presupuesto insuficiente",()=>{
+  const {s}=fixture();s.state.time=c.week/2;const initial=s.state.cash;
+  command(s,{action:"assistanceTeams",value:2});
+  assert.equal(s.state.cash,initial-2*hireCost(c.week/2));
+  command(s,{action:"assistanceTeams",value:c.assistanceMax+1});
+  assert.equal(s.state.ops.assistanceTeams,2);
+  const before=s.state.cash;s.state.time=c.week;s.state.weekly=0;
+  settle(s.state,s.w,false,0);
+  assert.equal(s.state.cash,before+c.income-2*c.assistanceWeekly);
+  command(s,{action:"assistanceTeams",value:0});
+  s.state.cash=0;command(s,{action:"assistanceTeams",value:1});
+  assert.equal(s.state.ops.assistanceTeams,0);
+});
+test("desvío preferente real, carril libre y cortes de usuario independientes",()=>{
+  const {s,a,b,d,h}=fixture(),ev=create(s,a,b);
+  assert.equal(s.blocked[pair(a,b)],1);
+  const v=car(101,[a,b,d],1,0);s.state.cars.push(v);
+  send(s,ev,"incidentDetour",1);
+  assert.equal(s.blocked[pair(a,b)],1);
+  assert.equal(s.routingBlocked[pair(a,b)],99);
+  assert.deepEqual(v.p,[a,h,b,d]);assert.equal(v.incidentDetour,ev.id);
+  assert.deepEqual(s.path(a,d,0),[a,h,b,d]);
+  record(s.state.ops,v,1,s.net[a].find(e=>e.to===h),s.trafficIncidents);
+  assert.equal(ev.rerouted,1);
+  send(s,ev,"incidentLanes",99);assert.equal(s.blocked[pair(a,b)],99);
+  send(s,ev,"incidentLanes",1);assert.equal(s.blocked[pair(a,b)],1);
+  s.setRoadClosures([[a,b]],true);assert.equal(s.blocked[pair(a,b)],99);
+  send(s,ev,"incidentLanes",99);send(s,ev,"incidentLanes",1);
+  assert.equal(s.blocked[pair(a,b)],99);
+  s.state.time=ev.end;tick(s);
+  assert.equal(s.blocked[pair(a,b)],99);
+  assert.equal(s.state.ops.incidents.length,0);
+});
+test("sin alternativa los coches mantienen el único carril permitido; grave requiere asistencia",()=>{
+  const {s,w,a,b,d}=fixture();
+  const only=build(w,{},[a,b,d],3).next,t=new Sim(w,only,false);
+  const ev=create(t,a,b);send(t,ev,"incidentDetour",1);
+  assert.deepEqual(t.path(a,d,0),[a,b,d]);
+  send(t,ev,"incidentLanes",99);assert.deepEqual(t.path(a,d,0),[]);
+  send(t,ev,"incidentLanes",1);assert.deepEqual(t.path(a,d,0),[a,b,d]);
+  const grave=create(s,a,b,2);
+  assert.equal(canPartiallyOpen(s.net,grave),false);
+  send(s,grave,"incidentLanes",1);assert.equal(grave.closed,99);
+  respond(s,grave.id,6);
+  assert.equal(canPartiallyOpen(s.net,grave),true);
+  send(s,grave,"incidentLanes",1);assert.equal(grave.closed,1);
+});
+test("bonificación solo por circulación real de vehículos distintos e intervención",()=>{
+  const {s,a,b}=fixture(),ev=create(s,a,b);send(s,ev,"incidentTow");
+  const edge=s.net[a].find(e=>e.to===b);
+  for(let i=0;i<3;i++){record(s.state.ops,car(42,[a,b],1),1,edge,s.trafficIncidents);}
+  assert.equal(ev.flowIds.length,1);
+  for(let i=0;i<c.responseTrafficTarget-1;i++)record(s.state.ops,car(50+i,[a,b],1),1,edge,s.trafficIncidents);
+  assert.equal(ev.flowIds.length,c.responseTrafficTarget);
+  const before=s.state.cash;s.state.time=ev.end;tick(s);
+  assert.equal(s.state.cash,before+c.responseReward[0]);
+  assert.equal(s.state.ops.responseBonuses,c.responseReward[0]);
+  tick(s);assert.equal(s.state.cash,before+c.responseReward[0]);
+  const z=fixture(),unmanaged=create(z.s,z.a,z.b);
+  for(let i=0;i<5;i++)record(z.s.state.ops,car(1+i,[z.a,z.b],1),1,z.net[z.a][0],z.s.trafficIncidents);
+  z.s.state.time=unmanaged.end;const cash=z.s.state.cash;tick(z.s);assert.equal(z.s.state.cash,cash);
+});
+test("partida guardada conserva equipo ocupado, desvío, dinero y no vuelve a cobrar",()=>{
+  const {s,w,net,a,b}=fixture();command(s,{action:"assistanceTeams",value:1});
+  const e=create(s,a,b);send(s,e,"incidentTow");send(s,e,"incidentDetour",1);
+  const saved=migrate({version:2,id:1,n:w.n,seed:w.seed,cities:[],state:JSON.parse(JSON.stringify(s.state)),net,demand:1,free:false});
+  const resumed=new Sim(w,net,false,saved.state);
+  assert.equal(activeTeams(resumed.state.ops),1);
+  assert.equal(resumed.routingBlocked[pair(a,b)],99);
+  const cash=resumed.state.cash;
+  send(resumed,resumed.state.ops.incidents[0],"incidentTow");assert.equal(resumed.state.cash,cash);
+});
+test("previsión de riesgo antes de accidentes y priorización de saturación, sin alterar tráfico observado",()=>{
+  const {w,net,s,a,b}=fixture(),e=net[a].find(e=>e.to===b);
+  const m=metric(s.state.ops,a,b,0);m.wear=80;m.lanes=[3,3];m.queue=5;m.flowRate=1;
+  const before=forecastRoadRisk(w,net,a,e,m,0,true),after=forecastRoadRisk(w,net,a,{...e,radar:true,speed:30,bump:true},m,0,true);
+  assert.ok(before>after);assert.equal(m.accidents,0);
+  assert.ok(forecastRoadRisk(w,net,a,e,undefined,0,true)>0);
+  assert.equal(roadHotspots(w,net,s.state.ops).congested[0].i,a);
+  assert.ok(c.crashChance<.001&&c.cooldown>=60&&c.crashChanceCap<=.03);
+});

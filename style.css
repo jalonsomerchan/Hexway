@@ -1009,61 +1009,74 @@ small {
   }
 }
 
-/* Map-anchored construction confirmation: a compact illustrated speech bubble. */
+/* Small map-side confirmation; only the controls consume pointer input. */
 .build-bubble {
   position: fixed;
   z-index: 20;
-  width: min(255px, calc(100vw - 24px));
-  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(250px, calc(100vw - 20px));
   background: #fffdf0;
   color: #123b45;
-  border: 2px solid #123b45;
-  border-radius: 15px;
-  padding: 9px 12px;
-  box-shadow:
-    3px 4px 0 #123b45,
-    0 8px 18px #122e3940;
-  font-size: 13px;
-}
-.build-bubble::after {
-  content: "";
-  position: absolute;
-  bottom: -12px;
-  left: var(--tail, 50%);
-  width: 18px;
-  height: 18px;
-  background: #fffdf0;
-  border-right: 2px solid #123b45;
-  border-bottom: 2px solid #123b45;
-  transform: translateX(-50%) rotate(45deg);
-  z-index: -1;
-}
-.build-bubble.offscreen::after {
-  display: none;
+  border: 1px solid #123b45;
+  border-left: 4px solid #079969;
+  border-radius: 12px;
+  padding: 8px 10px;
+  box-shadow: 0 3px 12px #122e3940;
+  font-size: 12px;
+  pointer-events: none;
+  user-select: none;
 }
 .build-bubble strong {
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 1.15;
   display: block;
 }
 .build-bubble-data {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin: 4px 0 7px;
+  gap: 2px 8px;
+  margin: 4px 0 2px;
   font-size: 12px;
 }
+.build-bubble small {
+  margin: 2px 0;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.build-bubble .build-budget-warning {
+  color: #ad3026;
+  font-weight: 800;
+}
 .build-bubble .row {
-  justify-content: space-between;
+  margin: 6px 0 0;
+  gap: 6px;
 }
 .build-bubble button {
+  pointer-events: auto;
   color: #123b45;
-  padding: 7px 10px;
+  padding: 5px 9px;
   min-height: 36px;
   border: 1px solid #123b45;
 }
+.build-bubble button:first-child {
+  min-width: 40px;
+}
 .build-bubble button.active {
+  flex: 1;
   background: #0b8d78;
   color: white;
+}
+.build-bubble button:disabled {
+  opacity: .5;
+}
+@media (max-width: 600px) {
+  .build-bubble { width: min(174px, calc(100vw - 20px)); }
+  .build-bubble button { gap: 3px; padding-inline: 5px; font-size: 12px; }
+  .build-bubble button svg { width: 15px; flex: 0 0 15px; }
+}
+@media (pointer: coarse) {
+  .build-bubble button { min-height: 44px; }
+  .build-bubble button:first-child { min-width: 44px; }
 }
 .safety-card {
   padding: 10px;
