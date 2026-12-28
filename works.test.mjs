@@ -179,3 +179,67 @@ test("una prohibición temporal de un sentido no elimina la obra pendiente", () 
   assert.equal(sim.state.ops.incidents[0].id, id);
   assert.deepEqual(sim.path(a, b, 0), []);
 });
+
+test("manual closure diverts both directions without cost and reopens without deleting roads", () => {
+  const {w,a,b,c,bypass}=fixture();
+  let n=build(w,{},[a,b,c],2).next;
+  n=build(w,n,[b,bypass,c],2).next;
+  const s=new Sim(w,n,false), before=structuredClone(n), cash=s.state.cash;
+  const mk=(v,id)=>({id,p:[a,b,c],k:0,x:.3,s:10,v,l:v===5?-1:0,wait:0,born:0});
+  s.state.cars.push(mk(0,1),mk(5,2));
+  command(s,{action:"roadClosure",links:[[b,c],[c,b],[a,a]],value:1});
+  assert.equal(s.blocked[pair(b,c)],99);
+  assert.deepEqual(Object.keys(s.state.ops.manualClosures),[pair(b,c)]);
+  for(const v of [0,5]){
+    assert.deepEqual(s.path(b,c,v),[b,bypass,c]);
+    assert.deepEqual(s.path(c,b,v),[c,bypass,b]);
+  }
+  assert.ok(s.state.cars.every(a=>a.p.includes(bypass)));
+  assert.equal(s.state.cash,cash);
+  assert.deepEqual(s.net,before);
+  assert.equal(s.state.ops.incidents.length,0);
+  command(s,{action:"roadClosure",i:b,j:c,value:0});
+  assert.deepEqual(s.path(b,c,0),[b,c]);
+  assert.deepEqual(s.path(c,b,5),[c,b]);
+  assert.deepEqual(s.state.ops.manualClosures,{});
+});
+
+test("manual barriers stop incoming traffic and let a vehicle already inside leave, then restore waiting vehicles",()=>{
+  const {w,a,b,c}=fixture();
+  const n=build(w,{},[a,b,c],2).next;
+  const s=new Sim(w,n,true);
+  const car=(id,p,x,v)=>({id,p,k:0,x,s:15,v,l:v===5?-1:0,wait:0,born:0});
+  const approaching=car(1,[a,b,c],.8,0), inside=car(2,[b,c],.5,0),
+    waiting=car(3,[b,c],0,0), walker=car(4,[a,b,c],.8,5);
+  s.state.cars.push(approaching,inside,waiting,walker);
+  command(s,{action:"roadClosure",i:b,j:c,value:1});
+  advance(s,30);
+  assert.equal(s.state.cars.some(q=>q.id===2),false,"the vehicle inside has left");
+  assert.equal(approaching.k,0);
+  assert.equal(waiting.x,0);
+  assert.equal(walker.k,0);
+  assert.equal(s.state.cars.length,3);
+  assert.deepEqual(s.path(a,c,0),[]);
+  assert.deepEqual(s.path(a,c,5),[]);
+  command(s,{action:"roadClosure",i:b,j:c,value:0});
+  advance(s,130);
+  assert.equal(s.state.cars.length,0);
+});
+
+test("manual closures survive saving and completed works; reopening cannot remove an accident",()=>{
+  const {w,a,b,c}=fixture(), n=build(w,{},[a,b,c],2).next;
+  const s=new Sim(w,n,true);
+  command(s,{action:"roadClosure",links:[[a,b],[b,c]],value:1});
+  command(s,{action:"incident",i:a,j:b,value:2});
+  const restored=new Sim(w,structuredClone(n),true,migrate({version:2,state:structuredClone(s.state),net:n}).state);
+  assert.equal(restored.blocked[pair(a,b)],99);
+  assert.equal(restored.blocked[pair(b,c)],99);
+  command(restored,{action:"roadClosure",i:a,j:b,value:0});
+  assert.equal(restored.blocked[pair(a,b)],99,"accident remains");
+  command(restored,{action:"clear",i:a,j:b,value:0});
+  assert.equal(restored.blocked[pair(a,b)],undefined);
+  assert.equal(restored.blocked[pair(b,c)],99,"manual closure remains independently");
+  restored.edit({},0);
+  assert.deepEqual(restored.state.ops.manualClosures,{});
+  assert.deepEqual(restored.blocked,{});
+});

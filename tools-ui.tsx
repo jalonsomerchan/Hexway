@@ -239,12 +239,14 @@ export function Batch({
   s,
   set,
   work,
+  closure,
   ops,
 }: Common & {
   w: World;
   s: Selection;
   set: (s: Selection) => void;
   work: (links: Link[], later: boolean) => void;
+  closure: (links: Link[], closed: boolean) => void;
   ops: Ops;
 }) {
   const [field, fieldSet] = useState(0),
@@ -332,6 +334,15 @@ export function Batch({
       </div>
       {!!links.length && (
         <>
+          <div className="row closure-batch">
+            <button disabled={links.every(l=>ops.manualClosures[pair(...l)])} onClick={()=>{closure(links,true);reset();}}>
+              Cortar selección
+            </button>
+            <button disabled={links.every(l=>!ops.manualClosures[pair(...l)])} onClick={()=>{closure(links,false);reset();}}>
+              Reabrir selección
+            </button>
+          </div>
+          <small>Cierre temporal de los {links.length} tramos, en ambos sentidos. No demuele ni elimina obras o incidencias.</small>
           <div className="categories">
             {fields.map((l, k) => (
               <button

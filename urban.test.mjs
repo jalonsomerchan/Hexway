@@ -308,3 +308,19 @@ test("isolated cities produce bounded routed local traffic without granting inte
       assert.deepEqual(s.localPath(city,...s.localNodes.get(city).slice(0,2),0),[]);
     }
 });
+
+test("city traffic respects a manually closed street, including pedestrian routes, and resumes when reopened",()=>{
+  const w=generate(12,128,true), n=initialUrbanNetwork(w), s=new Sim(w,n,true);
+  const city=w.cities[0].i, graph=s.localNetworks.get(city);
+  const i=Object.keys(graph).map(Number).find(i=>graph[i].some(e=>e.type===2)), j=graph[i].find(e=>e.type===2).to;
+  assert.ok(s.localPath(city,i,j,0).length>1);
+  const localLinks=Object.entries(graph).flatMap(([a,es])=>es.filter(e=>+a<e.to).map(e=>[+a,e.to]));
+  s.setRoadClosures(localLinks,true);
+  assert.deepEqual(s.localPath(city,i,j,0),[]);
+  assert.deepEqual(s.localPath(city,i,j,5),[]);
+  for(let k=0;k<200;k++)s.step(1);
+  assert.ok(s.state.cars.every(c=>c.localCity!==city));
+  s.setRoadClosures(localLinks,false);
+  assert.ok(s.localPath(city,i,j,0).length>1);
+  assert.ok(s.localPath(city,i,j,5).length>1);
+});

@@ -12,7 +12,7 @@ let sim: Sim,
 let lastStats = -1,
   lost = 0,
   inspected = -1;
-function send(save = false, exit = false) {
+function send(save = false, exit = false, modified = false) {
   let { cars, ...s } = sim.state;
   const second = Math.floor(s.time);
   const refresh = save || second !== lastStats;
@@ -32,6 +32,7 @@ function send(save = false, exit = false) {
       },
     },
     exit,
+    modified,
     lost,
     cityActive: refresh ? activeCityTraffic(cars, s.time) : null,
     net: save ? sim.net : null,
@@ -115,7 +116,7 @@ onmessage = ({ data: d }) => {
   if (d.inspect !== undefined) inspected = d.inspect;
   speed = d.speed ?? speed;
   demand = d.demand ?? demand;
-  send(d.save, d.exit);
+  send(d.save, d.exit, !!(d.changed || d.command || d.work));
   lost = 0;
 };
 setInterval(() => {

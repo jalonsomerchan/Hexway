@@ -10,6 +10,7 @@ export function migrate(s: Save): Save {
   s.state.cityTraffic ??= cityTraffic(s.state.time);
   s.state.localDue ??= 0;
   s.state.localCompleted ??= 0;
+  if (s.state.ops) s.state.ops.manualClosures ??= {};
   const oldRegion: Partial<ReturnType<typeof regional>> | undefined =
     s.state.region;
   s.state.region = {

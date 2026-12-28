@@ -4,7 +4,6 @@ import {
   recentVolume,
   volumeSmoothing,
 } from "./road-classes.ts";
-import { activeClosures } from "./construction.ts";
 import { refreshFacilities } from "./region.ts";
 import { alternative } from "./challenges.ts";
 import {
@@ -57,6 +56,7 @@ export type Command = {
   j?: number;
   value: number;
   cause?: string;
+  links?: [number, number][];
 };
 export function operations() {
   return {
@@ -71,6 +71,7 @@ export function operations() {
     frequency: 1,
     autoRepair: false,
     incidents: [] as Event[],
+    manualClosures: {} as Record<string, boolean>,
     stats: {} as Record<string, Metric>,
     resolved: 0,
     lastCrash: 0,
@@ -111,11 +112,15 @@ export function metric(op: Ops, i: number, j: number, t: number) {
 }
 export function command(
   sim: Sim,
-  { action, i = 0, j = 0, value, cause }: Command,
+  { action, i = 0, j = 0, value, cause, links }: Command,
 ) {
   const { state: s, net } = sim,
     o = s.ops,
     t = s.time;
+  if (action === "roadClosure") {
+    sim.setRoadClosures(links ?? [[i,j]], !!value);
+    return;
+  }
   if (action === "weather" && sim.free) {
     o.weatherMode = value;
     o.weather = Math.max(value, 0);
@@ -199,6 +204,7 @@ function activate(sim: Sim, ev: Event) {
     s = sim.state;
   ev.started = true;
   const k = pair(i, j);
+  sim.incidentBlocked[k] = Math.max(sim.incidentBlocked[k] ?? 0, closed);
   sim.blocked[k] = Math.max(sim.blocked[k] ?? 0, closed);
   sim.divert(i, j);
   if (ev.kind === 2) return;
@@ -315,7 +321,7 @@ export function tick(sim: Sim) {
     } else if (t >= ev.start && !ev.started) activate(sim, ev);
   }
   if (reopened) {
-    sim.blocked = activeClosures(o.incidents, t, sim.net);
+    sim.refreshBlocked();
     sim.cache.clear();
     if (constructionFinished) {
       refreshFacilities(sim);

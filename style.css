@@ -1138,3 +1138,24 @@ small {
 .pad-hints span { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .pad-hints kbd { font: inherit; background: #d7eee7; color: #173c41; border-radius: 4px; padding: 1px 5px; box-shadow: 0 1px 0 #092e32; }
 .urban-rule { color: #ffe2a8 !important; background: #d3a76222; padding: 4px 8px; border-radius: 7px; font-size: 11px; }
+
+/* Saved slots: independent actions stay stable at narrow mobile widths. */
+.saved-games { display:grid; gap:12px; }
+.saved-count { margin:0; color:#4f6979; font-size:13px; font-weight:800; }
+.saved-slot { display:grid; gap:10px; padding:13px; border:1px solid #dfe7e7; border-radius:15px; background:#fff; }
+.saved-slot-content { display:flex; align-items:flex-start; gap:11px; min-width:0; }
+.saved-icon { display:grid; place-items:center; background:#e2f5ef; color:#09875d; border-radius:12px; width:42px; height:42px; flex:none; }
+.saved-slot-info { display:grid; gap:4px; min-width:0; }
+.saved-slot-info strong { overflow-wrap:anywhere; color:#22374a; font-size:16px; }
+.saved-slot-info small { color:#405c6a; font-size:12px; line-height:1.35; }
+.saved-actions { display:flex; gap:8px; align-items:stretch; }
+.saved-actions button { min-height:44px; margin:0; }
+.saved-actions .saved-resume { flex:1; height:auto; font-size:14px; justify-content:space-between; }
+.saved-actions .saved-delete { width:48px; color:#b32b36; background:#fff0f0; border:1px solid #f3cbce; }
+.saved-confirm p { margin:0 0 8px; font-size:13px; color:#72333b; }
+.saved-confirm .saved-actions button { flex:1; }
+.saved-empty { text-align:center; padding:20px 8px; color:#476475; }
+.saved-empty svg { color:#109965; }
+.closure-action { width:100%; min-height:42px; justify-content:center; border:1px solid #e6aaa8; background:#fff0ef; color:#a52222; margin-bottom:5px; }
+.closure-alert { background:#b72c31 !important; color:white !important; }
+.closure-batch button:first-child { color:#a52222; }

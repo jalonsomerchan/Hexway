@@ -157,7 +157,7 @@ export function constructionEvents(
     started: true,
   }));
 }
-export function activeClosures(events: Event[], time: number, net?: Net) {
+export function activeClosures(events: Event[], time: number, net?: Net, manual: Record<string, boolean> = {}) {
   const closed: Record<string, number> = {};
   for (const e of events) {
     if (
@@ -168,6 +168,11 @@ export function activeClosures(events: Event[], time: number, net?: Net) {
       continue;
     const k = pair(e.i, e.j);
     closed[k] = Math.max(closed[k] ?? 0, e.closed);
+  }
+  for (const [k, enabled] of Object.entries(manual)) {
+    if (!enabled) continue;
+    const [i,j] = k.split("-").map(Number);
+    if (!net || net[i]?.some(e => e.to === j) || net[j]?.some(e => e.to === i)) closed[k] = 99;
   }
   return closed;
 }

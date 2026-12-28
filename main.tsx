@@ -35,7 +35,7 @@ import { Waypoints } from "lucide-react";
 import { bonusNames } from "./challenges";
 import { Advanced, Environment, titles, CirclePreview } from "./advanced";
 import { RoadOptions } from "./road-options-ui";
-import { problem, ring, updatePair } from "./mobility";
+import { problem, ring, updatePair, pair } from "./mobility";
 import type { Command } from "./operations";
 
 import { xy } from "./world";
@@ -69,7 +69,6 @@ import {
   CalendarDays,
   Target,
   Check,
-  Save as Disk,
   Map as MapIcon,
   ArrowRight,
 } from "lucide-react";
@@ -97,7 +96,8 @@ import {
 } from "./roads";
 import { objective, score } from "./economy";
 import { initial } from "./sim";
-import { games, save, type Save } from "./save";
+import { save, newSaveId, type Save } from "./save";
+import { SavedGames } from "./saved-games";
 import { registerPwa, hasPwaUpdate, subscribePwaUpdate } from "./pwa";
 import { installGamepad, padDefaults } from "./gamepad";
 const board = new Board(),
@@ -236,7 +236,8 @@ function run(
   board.mode = 0;
   tool(0);
   game = s ?? {
-    id: Date.now(),
+    id: newSaveId(),
+    createdAt: Date.now(),
     version: 2,
     seed: w.seed,
     n: w.n,
@@ -246,6 +247,7 @@ function run(
     state: initial(),
     demand: 1,
   };
+  if (!home) game.lastPlayedAt = Date.now();
   if (!s && !home) game.state.cash = mapBudget(w.n);
   if (!s && !home && scenario) {
     const p = prepareScenario(w, scenario);
@@ -277,6 +279,7 @@ function run(
   worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
   });
+  const activeWorker = worker;
   let latestFlows = game.state.region.flows;
   let latestCitySites = game.state.cityTraffic.sites;
   let latestActive: CityActive = { time: game.state.time, sites: {} };
@@ -284,6 +287,7 @@ function run(
     leaving = false,
     alert = 0;
   worker.onmessage = async ({ data: d }) => {
+    if (worker !== activeWorker) return;
     d.s.ops.stats ??= board.ops.stats;
     if (d.s.region.flows) latestFlows = d.s.region.flows;
     d.s.region.flows = latestFlows;
@@ -375,14 +379,19 @@ function run(
     }
     if (d.save) {
       try {
-        await save({
-          ...game,
-          net: d.net,
-          state: d.save,
-          cities: d.cities,
-          demand: get().demand,
-        });
-        if (leaving && d.exit) demo();
+        const demand = get().demand;
+        const progressed = d.save.time > game.state.time ||
+          d.save.cash !== game.state.cash ||
+          d.save.spent !== game.state.spent ||
+          JSON.stringify(d.save.ops.manualClosures) !== JSON.stringify(game.state.ops.manualClosures) ||
+          demand !== game.demand || d.modified;
+        const snapshot: Save = {
+          ...game, net: d.net, state: d.save, cities: d.cities, demand,
+          lastPlayedAt: progressed ? Date.now() : game.lastPlayedAt,
+        };
+        game = snapshot;
+        await save(snapshot);
+        if (worker === activeWorker && leaving && d.exit) demo();
       } catch {
         leaving = false;
         notify("No se pudo guardar la partida");
@@ -861,14 +870,7 @@ function Menu() {
   );
 }
 function Dialog() {
-  let { modal: m, seed, n, settings: s, free, demand, scenario } = use(),
-    [saved, list] = useState<Save[]>([]);
-  useEffect(() => {
-    if (m === "load")
-      games()
-        .then(list)
-        .catch(() => notify("Error de lectura"));
-  }, [m]);
+  let { modal: m, seed, n, settings: s, free, demand, scenario } = use();
   if (!m) return null;
   if (m === "city")
     return (
@@ -978,26 +980,11 @@ function Dialog() {
             )}
           </>
         ) : load ? (
-          <>
-            {!saved.length && (
-              <p>No hay partidas guardadas en este dispositivo.</p>
-            )}
-            {saved.map((a) => (
-              <button
-                className="menu"
-                key={a.id}
-                onClick={() => {
-                  let w = generate(a.seed, a.n, a.cities.some(c=>c.capital));
-                  w.cities = a.cities;
-                  run(w, a.net, false, a);
-                }}
-              >
-                <Disk />
-                {a.free ? "Libre" : "Desafío"} · S{a.state.week} · #{a.seed}
-                <ChevronRight />
-              </button>
-            ))}
-          </>
+          <SavedGames resume={a=>{
+            const w = generate(a.seed, a.n, a.cities.some(c=>c.capital));
+            w.cities = a.cities;
+            run(w, a.net, false, a);
+          }} />
         ) : (
           <>
             <p>
@@ -1546,6 +1533,17 @@ function Inspector() {
               </button>
             </div>
           </div>
+          {edges.length>1 && <div className="row wrap road-exit-buttons" aria-label="Elegir salida">
+            {edges.map((arm,k)=><button key={arm.to} className={k===index?"active":""}
+              aria-pressed={k===index} aria-label={"Salida "+["E","SE","SO","O","NO","NE"][side(i,arm.to)]+" "+names[arm.type]}
+              onClick={()=>set({index:k})}>{["E","SE","SO","O","NO","NE"][side(i,arm.to)]}{get().state.ops.manualClosures[pair(i,arm.to)]?" ⛔":""}</button>)}
+          </div>}
+          <button type="button" className={get().state.ops.manualClosures[pair(i,e.to)] ? "active closure-action" : "closure-action"}
+            aria-pressed={!!get().state.ops.manualClosures[pair(i,e.to)]}
+            onClick={()=>send({action:"roadClosure",i,j:e.to,value:Number(!get().state.ops.manualClosures[pair(i,e.to)])})}>
+            <TrafficCone size={18}/>{get().state.ops.manualClosures[pair(i,e.to)] ? "Reabrir carretera" : "Cortar carretera"}
+          </button>
+          <small>{get().state.ops.manualClosures[pair(i,e.to)] ? "Corte activo · cerrado hasta reabrir" : "Cierre temporal en ambos sentidos, sin demoler la vía."}</small>
           <div className="quick-metrics">
             <span>
               <small>Velocidad</small>
@@ -2041,6 +2039,11 @@ function Game() {
             {s.ops.until ? Math.ceil(s.ops.until - s.time) + " s" : ""}
           </span>
         )}
+        {!!Object.keys(s.ops.manualClosures).length && <button className="closure-alert" onClick={()=>{
+          const [i,j]=Object.keys(s.ops.manualClosures)[0].split("-").map(Number);
+          tool(4); focus(i);
+          set({cell:i%layer,level:Math.floor(i/layer),index:Math.max(0,board.net[i]?.findIndex(e=>e.to===j)??0)});
+        }}><TrafficCone size={15}/> Cortes · {Object.keys(s.ops.manualClosures).length}</button>}
         {workNotices(s.ops.incidents).map(({ event: ev, links }) => (
           <button
             key={ev.id}
@@ -2182,6 +2185,7 @@ function Game() {
           work={(links, later) =>
             worker.postMessage({ work: links, later, save: true })
           }
+          closure={(links, closed)=>send({action:"roadClosure",links,value:Number(closed)})}
         />
       ) : get().zone.length ? (
         <Zone />

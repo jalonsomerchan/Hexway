@@ -170,6 +170,62 @@ export class Sim {
       }
   }
   blocked: Record<string, number> = {};
+  incidentBlocked: Record<string, number> = {};
+  refreshBlocked() {
+    this.incidentBlocked = activeClosures(this.state.ops.incidents, this.state.time, this.net);
+    this.blocked = { ...this.incidentBlocked };
+    for (const k in this.state.ops.manualClosures)
+      if (this.state.ops.manualClosures[k]) this.blocked[k] = 99;
+  }
+  setRoadClosures(links: [number,number][], closed: boolean) {
+    const manual = this.state.ops.manualClosures, changed = new Set<string>();
+    for (const [i,j] of links) {
+      if (!this.net[i]?.some(e=>e.to===j) && !this.net[j]?.some(e=>e.to===i)) continue;
+      const k = pair(i,j);
+      if (!!manual[k] === closed) continue;
+      if (closed) manual[k] = true;
+      else delete manual[k];
+      changed.add(k);
+    }
+    if (!changed.size) return;
+    this.refreshBlocked();
+    this.cache.clear();
+    if (closed) {
+      // Vehicles already on the closed segment may leave it, but never start
+      // or enter it from another segment. Replan from the next safe junction.
+      const occupied = new Map<string, number>();
+      for (const a of this.state.cars)
+        if(a.x<c.gap) {
+          const key=[a.p[a.k],a.p[a.k+1],a.l].join("-");
+          occupied.set(key,(occupied.get(key)??0)+1);
+        }
+      for (const a of this.state.cars) {
+        if (a.arc !== undefined || a.passing) continue;
+        const affected = a.p.slice(a.k,-1).some((i,k)=>changed.has(pair(i,a.p[a.k+k+1])));
+        if (!affected) continue;
+        const n = a.x>0 ? a.k+1 : a.k;
+        if (n>=a.p.length-1) continue;
+        const r = this.carPath(a, a.p[n], a.p.at(-1)!, a.p[n-1] ?? -1);
+        if (r.length > 1) {
+          if (a.x===0) {
+            const e=this.net[r[0]].find(e=>e.to===r[1])!;
+            const lanes=a.v===5?[-1]:Array.from({length:e.lanes},(_,l)=>l)
+              .filter(l=>l>=(this.blocked[pair(r[0],r[1])]||0)&&laneOK(e,l,a.v,r.length>2?side(r[1],r[2]):-1));
+            const lane=lanes.find(l=>!occupied.get([r[0],r[1],l].join("-")));
+            if (lane===undefined) continue;
+            const old=[a.p[a.k],a.p[a.k+1],a.l].join("-");
+            occupied.set(old,Math.max(0,(occupied.get(old)??0)-1));
+            const fresh=[r[0],r[1],lane].join("-");
+            occupied.set(fresh,(occupied.get(fresh)??0)+1);
+            a.s=0; a.l=lane; a.visual=a.l;
+          }
+          a.p=[...a.p.slice(0,n),...r];
+        }
+        // No route: keep the current destination and wait at the barrier.
+      }
+    }
+    refreshFacilities(this);
+  }
   divert(i: number, j: number) {
     const affected = (p: number[], k = 0) =>
       p.some(
@@ -215,11 +271,7 @@ export class Sim {
     };
     for (const a of this.state.ops.incidents)
       if (a.start <= this.state.time) a.started = true;
-    this.blocked = activeClosures(
-      this.state.ops.incidents,
-      this.state.time,
-      net,
-    );
+    this.refreshBlocked();
     this.state.crossings ??= [];
     this.state.cars = this.state.cars.filter((a) => {
       if (a.v !== 5) return true;
@@ -293,6 +345,10 @@ export class Sim {
       if (!net[i]?.some((e) => e.to === j)) delete s.ops.stats[k];
     }
     this.net = net;
+    for (const k of Object.keys(s.ops.manualClosures)) {
+      const [i,j] = k.split("-").map(Number);
+      if (!net[i]?.some(e=>e.to===j) && !net[j]?.some(e=>e.to===i)) delete s.ops.manualClosures[k];
+    }
     if (works.affected.size) {
       // Replacing/demolishing/undoing a project must never leave ghost closures.
       const replacing = new Set([
@@ -310,9 +366,10 @@ export class Sim {
         s.ops.incidentId += events.length;
         s.ops.incidents.push(...events);
       }
-      this.blocked = activeClosures(s.ops.incidents, s.time, net);
+      this.refreshBlocked();
       this.cache.clear();
     }
+    this.refreshBlocked();
     const touched = new Set(changed);
     s.crossings = s.crossings.filter(
       (q) =>
@@ -879,9 +936,13 @@ export class Sim {
             ? ringReservation(f, side(j, i), side(j, h))
             : 0,
           conflict = !!((rings.get(j) || 0) & sectors);
-        const obstruction = s.ops.incidents.length
-          ? this.blocked[pair(i, j)] || 0
-          : 0;
+        const token = pair(i,j), manual = !!s.ops.manualClosures[token];
+        if (manual && a.x === 0) {
+          a.s = 0; a.wait += dt; a.delay = (a.delay || 0) + dt;
+          s.delay += dt; s.moving += dt;
+          continue;
+        }
+        const obstruction = manual ? this.incidentBlocked[token] || 0 : this.blocked[token] || 0;
         const leaving = isMotorway(e.type) && f?.type === 15;
         let top =
             Math.min(
@@ -961,7 +1022,7 @@ export class Sim {
             aux ||
             (f.rev && reversible(s.ops, j, f, t, reversing.has(pair(j, h))));
           for (
-            let m = s.ops.incidents.length ? this.blocked[pair(j, h)] || 0 : 0;
+            let m = this.blocked[pair(j, h)] || 0;
             m < f.lanes + Number(extra);
             m++
           ) {
@@ -1011,6 +1072,7 @@ export class Sim {
           }
 
           if (
+            s.ops.manualClosures[pair(j,h)] ||
             opposing.has(j + "-" + h) ||
             ((explicit || a.wait < 2) && (priority.get(j) ?? 3) < rank) ||
             (evac.has(j) && !a.rescue && !a.arc && a.wait < 1) ||
@@ -1092,6 +1154,12 @@ export class Sim {
           a.wait += dt;
         } else a.wait = 0;
         a.x += move;
+        // A stopped car can reach the very end of a link due to deceleration;
+        // do not let the usual transition cross a manual barrier at that point.
+        if (f && s.ops.manualClosures[pair(j,h)] && a.x >= 1 - 1e-7) {
+          a.x = .999; a.s = 0;
+          continue;
+        }
         if (a.x >= 1 - 1e-7) {
           if ((e.toll ?? 0) > 0 && v < 4 && !a.rescue) {
             const key = i + "-" + j + "-" + a.k;

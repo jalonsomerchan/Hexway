@@ -194,6 +194,7 @@ export class Board {
     this.overviewBase = undefined;
     this.w = w;
     this.home = home;
+    this.ops = operations();
     this.cars = [];
     this.carIndex.rebuild([], (a) => a[1]);
     this.facilities = [];
@@ -807,6 +808,16 @@ export class Board {
           }
         }
       }
+    for (const k in this.ops.manualClosures) {
+      if (!this.ops.manualClosures[k]) continue;
+      const [i,j]=k.split("-").map(Number), [x,y]=pos(i), [b,d]=pos(j);
+      const u=(x+b)/2, v=(y+d)/2;
+      if (u < -20 || v < -20 || u > innerWidth+20 || v > innerHeight+20) continue;
+      g.moveTo(x,y).lineTo(b,d).stroke({color:0xdd3c36,width:Math.max(3,z*.16),alpha:.85});
+      const r=Math.max(6,Math.min(11,z*.28));
+      g.circle(u,v,r+1).fill(0xffffff).circle(u,v,r).fill(0xc3292d)
+        .roundRect(u-r*.7,v-r*.18,r*1.4,r*.36,1).fill(0xffffff);
+    }
     for (const a of this.ops.incidents) {
       const [x, y] = pos(a.i),
         [b, d] = pos(a.j),
