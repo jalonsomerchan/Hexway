@@ -1,6 +1,6 @@
 import { initialUrbanNetwork } from "./urban.ts";
 import { cfg as c } from "./config.ts";
-import { id, X, Y, dist, rand, mapBudget, type World } from "./world.ts";
+import { id, X, Y, dist, rand, mapBudget, cityRadius, type World } from "./world.ts";
 import { build, plan, type Net } from "./roads.ts";
 import type { Sim } from "./sim.ts";
 import {
@@ -132,9 +132,12 @@ export function addFacility(
     .filter(
       (x) => X(x) < w.n && Y(x) < w.n && x < 262144 && dist(x, city.i) < 14,
     );
+  const industry=kind===4, urbanRadius=cityRadius(city);
   let candidate = -1;
   for (let k = 0; k < 700; k++) {
-    const radius = 4 + Math.floor(rand(w.seed + idx * 191 + k * 11) * 7);
+    const radius = industry ?
+      urbanRadius+2+Math.floor(rand(w.seed+idx*191+k*11)*6) :
+      4 + Math.floor(rand(w.seed + idx * 191 + k * 11) * 7);
     const x =
       X(city.i) +
       Math.round((rand(w.seed + k * 53 + idx * 7) - 0.5) * radius * 2);
@@ -147,11 +150,13 @@ export function addFacility(
       w.t[i] > 2 ||
       net[i] ||
       w.cities.some((a) => dist(a.i, i) < 4) ||
-      (urbanSite(kind) && dist(city.i, i) > 10) ||
+      (industry && (dist(city.i,i)<=urbanRadius || dist(city.i,i)>urbanRadius+7 ||
+        w.cities.some(a=>dist(a.i,i)<=cityRadius(a)))) ||
+      (!industry && urbanSite(kind) && dist(city.i, i) > 10) ||
       r.facilities.some((f) => dist(f.i, i) < (urbanSite(kind) ? 3 : 5))
     )
       continue;
-    if (roads.length && !roads.some((a) => dist(a, i) <= 5) && k < 500)
+    if (roads.length && !roads.some((a) => dist(a, i) <= (industry?7:5)) && k < 500)
       continue;
     candidate = i;
     break;

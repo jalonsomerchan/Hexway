@@ -1159,3 +1159,10 @@ small {
 .closure-action { width:100%; min-height:42px; justify-content:center; border:1px solid #e6aaa8; background:#fff0ef; color:#a52222; margin-bottom:5px; }
 .closure-alert { background:#b72c31 !important; color:white !important; }
 .closure-batch button:first-child { color:#a52222; }
+
+.road-condition,.city-growth,.bypass-mission {display:grid;gap:7px;min-width:0;padding:12px;border:1px solid #dfe7e7;background:rgba(255,255,255,.7);border-radius:12px;margin:12px 0;}
+.road-condition .row{margin:0;align-items:flex-start;flex-wrap:wrap;}
+.road-condition progress,.bypass-mission progress{width:100%;accent-color:#109965;}
+.road-condition small,.city-growth small,.bypass-mission small{line-height:1.45;overflow-wrap:anywhere;}
+.city-growth{padding:10px;background:#f3f8f6;max-height:none;overflow:visible;}
+.bypass-mission p{margin:0}

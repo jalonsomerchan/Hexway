@@ -253,3 +253,15 @@ export const simulatedDaySeconds = c.week / 7;
 export const volumeSmoothing = 0.12;
 export const recentVolume = (rate: number | undefined) =>
   Math.max(0, rate ?? 0) * simulatedDaySeconds;
+
+// The same physical condition influences both estimated travel and real speed.
+export function wearSpeedFactor(wear: number) {
+  return 1 - c.wearMaxSpeedLoss * Math.max(0, Math.min(100, wear || 0)) / 100;
+}
+export function wearForVehicle(v: number) {
+  if (v === 5) return 0;
+  if (v === 4) return c.wearBike;
+  if (v === 2 || v === 3) return c.wearHeavy;
+  if (v === 1) return c.wearVan;
+  return c.wearCar;
+}

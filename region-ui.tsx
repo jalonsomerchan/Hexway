@@ -30,7 +30,7 @@ import {
   type Project,
   type TrafficMission,
 } from "./development";
-import { vehicles } from "./config";
+import { cfg as c, vehicles } from "./config";
 export type Trip = {
   id: number;
   origin: number;
@@ -71,7 +71,7 @@ export function FacilityCard({
         <span className={f.connected ? "status-ok" : "status-warn"}>
           {f.connected ? "Conectada" : "Pendiente de conexión"}
         </span>
-        <b>{f.visits} visitas</b>
+        <b>{f.visits} {f.kind===4?"entregas de camión":"visitas"}</b>
       </div>
       <p>
         {
@@ -80,7 +80,7 @@ export function FacilityCard({
             "Atrae vehículos que viajan para descansar.",
             "Genera viajes de mercancías y retorno de camiones.",
             "Los residentes salen a trabajar a la ciudad y regresan al barrio.",
-            "Las empresas generan trayectos de reparto en camión y regreso.",
+            "Fuera del núcleo urbano, las empresas generan repartos y retornos de camiones solo con acceso legal en ambos sentidos.",
             "Recibe visitas de pacientes y sus vehículos vuelven después a la ciudad.",
           ][f.kind]
         }
@@ -449,6 +449,17 @@ function Missions({
       )}
       {traffic("travel", d.travel)}
       {traffic("congestion", d.congestion)}
+      <div className="bypass-mission">
+        <p className={d.bypass?.won?"status-ok":""}><b>Circunvalaciones</b>{free?"":" · +"+c.bypassReward+" monedas por ciudad"}</p>
+        <small>Desvía el tráfico de paso fuera de los núcleos sin empeorar el viaje ni dejar la ciudad aislada.</small>
+        {d.bypass ? <>
+          <button className="destination" onClick={()=>focus(d.bypass!.city)}>{city(d.bypass.city)} <MapPin size={14}/></button>
+          <small>{city(d.bypass.from)} → {city(d.bypass.to)} · {d.bypass.mode===2?"Camiones":"Coches"}</small>
+          <small>{d.bypass.won?"Completada":d.bypass.avoided+"/"+c.bypassSamples+" viajes por fuera del núcleo"} · objetivo ≥{Math.round(c.bypassAvoided*100)}% · tiempo máximo {(average(d.bypass.before,"seconds")*c.bypassMaxTimeRatio).toFixed(1)} s</small>
+          {!d.bypass.won&&<progress value={d.bypass.after.n} max={c.bypassSamples}/>}
+        </>:<small>Esperando {c.bypassSamples} viajes de paso comparables para establecer una referencia real.</small>}
+        <small>{d.bypassRewards.length} ciudades descongestionadas por circunvalaciones; premio único por ciudad.</small>
+      </div>
       {!free && (
         <p>
           Financiación conseguida:{" "}

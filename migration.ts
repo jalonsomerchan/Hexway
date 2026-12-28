@@ -27,6 +27,7 @@ export function migrate(s: Save): Save {
       safety: { ...safetyLedger(), ...s.state.ops?.safety },
     };
     for (const m of Object.values(s.state.ops.stats)) {
+      m.wear ??= 0;
       m.speedSamples ??= 0;
       m.speedTotal ??= 0;
       m.violations ??= 0;

@@ -1,5 +1,6 @@
 import { isMotorway } from "./config.ts";
-import { intercityCenters } from "./urban-zones.ts";
+import { intercityCenters, urbanOwners } from "./urban-zones.ts";
+import { wearSpeedFactor } from "./road-classes.ts";
 import { roadComponents } from "./spatial.ts";
 import {
   activeClosures,
@@ -40,6 +41,7 @@ import {
   siteTrip,
   siteWeight,
   recordRegionalTrip,
+  applyCityGrowth, populationDemand,
 } from "./development.ts";
 import { cfg as c } from "./config.ts";
 import { type Net, type Edge, walkable, route, side, upkeep } from "./roads.ts";
@@ -115,6 +117,8 @@ export type Car = {
 };
 export class Sim {
   urban = new Set<number>();
+  urbanOwner: ReadonlyMap<number,number> = new Map();
+  demandFactor=1;
   panels: [number, Edge][] = [];
   components = new Map<number, number>();
   intercity = new Set<number>();
@@ -151,7 +155,7 @@ export class Sim {
   localPath(city: number, from: number, to: number, v: number, incoming = -1, ignoreClosures = false) {
     const net = this.localNetworks.get(city);
     if (!net || !net[from] || !net[to]) return [];
-    return route(net, from, to, v, this.load, incoming, ignoreClosures ? {} : this.blocked, this.state.ops.weather);
+    return route(net, from, to, v, this.load, incoming, ignoreClosures ? {} : this.blocked, this.state.ops.weather, this.state.ops.stats);
   }
   carPath(a: Car, from: number, to: number, incoming = -1) {
     return a.localCity === undefined ? this.path(from, to, a.v, incoming) :
@@ -257,6 +261,7 @@ export class Sim {
     this.state.localDue ??= 0;
     this.state.localCompleted ??= 0;
     this.urban = urbanTiles(w);
+    this.urbanOwner = urbanOwners(w);
     this.equipment();
     this.maint = upkeep(net);
     this.state.ops = {
@@ -269,6 +274,7 @@ export class Sim {
       ...this.state.region,
       development: { ...cityDevelopment(), ...this.state.region?.development },
     };
+    this.demandFactor=populationDemand(this);
     for (const a of this.state.ops.incidents)
       if (a.start <= this.state.time) a.started = true;
     this.refreshBlocked();
@@ -302,6 +308,7 @@ export class Sim {
           from,
           this.blocked,
           this.state.ops.weather,
+          this.state.ops.stats,
         ),
       );
     }
@@ -435,6 +442,7 @@ export class Sim {
           edge ? i : -1,
           {},
           s.ops.weather,
+          s.ops.stats,
         );
       if (!p.length || (!edge && p.length === 1)) {
         if (!a.rescue) {
@@ -703,7 +711,7 @@ export class Sim {
     }
     let peak = Math.sin((t * Math.PI * 4) / (c.week / 7)) > 0.4;
     s.due +=
-      dt * demand * (peak ? 2 : 0.65) * (this.free ? 1 : 1 + s.week * c.growth);
+      dt * demand * (peak ? 2 : 0.65) * this.demandFactor;
     const connected = s.region.facilities.reduce(
       (n, f) => n + (f.connected ? siteWeight(f, t, c.week / 7) : 0),
       0,
@@ -712,7 +720,7 @@ export class Sim {
     if (s.region.event) s.due += dt * demand * 0.8;
     // Independent, population-scaled local traffic persists even when no city
     // has an interurban connection. Keep a region-wide rate ceiling.
-    s.localDue += dt * demand * Math.min(3, this.localNodes.size * .18) * (peak ? 1.25 : .85);
+    s.localDue += dt * demand * Math.min(4.5, Math.min(3, this.localNodes.size * .18) * this.demandFactor) * (peak ? 1.25 : .85);
     if (s.due >= 1 || s.localDue >= 1 || s.region.facilityDue >= 1) {
       const index = new Map<string, Car[]>(),
         closed = new Set<string>();
@@ -952,7 +960,7 @@ export class Sim {
             wet *
             (obstruction ? 0.55 : 1) *
             (evac.has(j) && !a.rescue ? 0.65 : 1) *
-            (1 - (s.ops.stats[i + "-" + j]?.wear || 0) * 0.003),
+            (v===5?1:wearSpeedFactor(s.ops.stats[i + "-" + j]?.wear || 0)),
           cap = top,
           l = 0,
           space = row[z + 1]
@@ -1248,6 +1256,7 @@ export class Sim {
               v,
               a.born,
               a.delay ?? 0,
+              a.p,
             );
             s.region.completedDelay += a.delay ?? 0;
             s.done++;
@@ -1271,6 +1280,7 @@ export class Sim {
       }
     if (end.size) s.cars = s.cars.filter((a) => !end.has(a.id));
     bonus(this);
+    if (s.time>=s.week*c.week) this.demandFactor=applyCityGrowth(this);
     settle(s, this.w, this.free, this.maint);
   }
 }

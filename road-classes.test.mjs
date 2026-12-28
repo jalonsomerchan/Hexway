@@ -184,3 +184,41 @@ test("la variante de alta capacidad atrae rutas cuando se satura alternativa sec
   assert.deepEqual(route(net, a, b, 0), [a, b]);
   assert.deepEqual(route(net, a, b, 0, { [a + "-" + b]: 5 }), [a, j, b]);
 });
+
+test("wear accumulates by actual traffic; trucks are four times worse, and road condition changes routing, speed and risk", async()=>{
+  const {record,metric,sample,command}=await import("./operations.ts");
+  const {wearSpeedFactor}=await import("./road-classes.ts");
+  const {riskFactor}=await import("./safety.ts");
+  const {generate,id,near}=await import("./world.ts");
+  const {build,route}=await import("./roads.ts");
+  const {Sim}=await import("./sim.ts");
+  const w=generate(1,128), a=id(60,60), b=a+1, c=near(b)[1];
+  w.cities=[];
+  const d=near(a).find(i=>i!==b&&near(c).includes(i));
+  for(const i of [a,b,c,d])w.t[i]=0;
+  let n=build(w,{},[a,b,c],22).next;
+  n=build(w,n,[a,d,c],22).next;
+  const s=new Sim(w,n,false);
+  const car=(v,p=[a,b])=>({id:42,p,k:0,x:0,s:60,v,l:0,wait:0,born:0});
+  for(let k=0;k<100;k++){record(s.state.ops,car(0),0,n[a][0]);record(s.state.ops,car(2,[b,c]),0,n[b].find(e=>e.to===c));}
+  const aWear=metric(s.state.ops,a,b,0).wear,bWear=metric(s.state.ops,b,c,0).wear;
+  assert.ok(Math.abs(bWear/aWear-4)<1e-6);
+  sample(s);assert.equal(metric(s.state.ops,a,b,0).wear,aWear);
+  assert.ok(wearSpeedFactor(80)<wearSpeedFactor(0));
+  const edge=n[a].find(e=>e.to===b);
+  assert.ok(riskFactor(edge,40,false,0,80,0,1,false)>riskFactor(edge,40,false,0,0,0,1,false));
+  metric(s.state.ops,a,b,0).wear=100;metric(s.state.ops,b,c,0).wear=100;
+  const rerouted=route(n,a,c,0,{},-1,{},0,s.state.ops.stats);
+  assert.ok(rerouted.length>1&&rerouted[1]!==b,"avoid severely worn road");
+  const good=new Sim(w,n,true), damaged=new Sim(w,n,true);
+  metric(damaged.state.ops,a,b,0).wear=100;
+  const goodCar=car(0), badCar=car(0);
+  good.state.cars.push(goodCar);damaged.state.cars.push(badCar);
+  for(let k=0;k<20;k++){good.step(0);damaged.step(0);}
+  assert.ok(badCar.s<goodCar.s,"actual driving slows on degraded pavement");
+  const before=s.state.cash;
+  command(s,{action:"work",i:a,j:b,value:2});
+  assert.equal(s.state.cash,before-120);
+  s.state.time=20;s.step(0,.01);
+  assert.equal(metric(s.state.ops,a,b,s.state.time).wear,0);
+});

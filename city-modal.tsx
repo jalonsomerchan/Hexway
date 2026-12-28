@@ -120,6 +120,7 @@ export function CityModal({
     arrivals = total(a.arrived),
     connected = facilities.filter((f) => f.connected).length;
   const baseline = s.region.development.basePopulation[city];
+  const growth=s.region.development.growthReport[city];
   return (
     <dialog
       ref={dialog}
@@ -250,6 +251,19 @@ export function CityModal({
         </table>
       </div>
       <h3>Red y desarrollo</h3>
+      <section className="city-growth" aria-label="Crecimiento semanal">
+        <strong>Crecimiento semanal</strong>
+        {growth ? <>
+          <b className={growth.reason==="growing"?"status-ok":growth.reason==="limit"?"":"status-warn"}>
+            {growth.reason==="growing" ? "+"+format(growth.added)+" habitantes" :
+              growth.reason==="isolated"?"Estancada · sin conexión interurbana válida":
+              growth.reason==="congested"?"Estancada · tráfico saturado":
+              growth.reason==="limit"?"Límite de crecimiento alcanzado":"Estancada · pocos viajes completados"}
+          </b>
+          <small>{growth.completed} viajes interurbanos · {Math.round(growth.reliability*100)}% atendidos · {growth.delay.toFixed(1)} s de demora media.</small>
+        </> : <small>Se evalúa al finalizar cada semana. Una red aislada no crece por el tráfico local.</small>}
+        <small>Para crecer: conexión legal en ambos sentidos, {cfg.growthMinimumTrips} viajes interurbanos, al menos {Math.round(cfg.growthMinimumReliability*100)}% atendidos y demora media ≤{cfg.growthMaxDelay} s. Hasta +{Math.round(cfg.growth*100)}% por semana y {cfg.growthPopulationLimit.toLocaleString("es-ES")}× la población inicial.</small>
+      </section>
       <div className="city-summary">
         <div>
           <span>Accesos directos para turismos</span>

@@ -14,13 +14,14 @@ const ordinaryRoads = new Set([
 ]);
 const cached = new WeakMap<
   World,
-  { key: string; cells: ReadonlySet<number> }
+  { key: string; cells: ReadonlySet<number>; owners: ReadonlyMap<number,number> }
 >();
 export function urbanTiles(w: World): ReadonlySet<number> {
   const key = w.cities.map((c) => c.i + ":" + cityRadius(c)).join(",");
   const previous = cached.get(w);
   if (previous?.key === key) return previous.cells;
   const cells = new Set<number>();
+  const owners = new Map<number,number>();
   for (const city of w.cities) {
     const radius = cityRadius(city);
     for (let dy = -radius; dy <= radius; dy++)
@@ -35,13 +36,17 @@ export function urbanTiles(w: World): ReadonlySet<number> {
           y < w.n &&
           dist(i, city.i) <= radius &&
           ![4, 5, 7].includes(w.t[i])
-        )
+        ) {
           cells.add(i);
+          const old=owners.get(i);
+          if (old===undefined || dist(i,city.i)<dist(i,old)) owners.set(i,city.i);
+        }
       }
   }
-  cached.set(w, { key, cells });
+  cached.set(w, { key, cells, owners });
   return cells;
 }
+export function urbanOwners(w:World) { urbanTiles(w); return cached.get(w)!.owners; }
 export function urbanSegment(cells: ReadonlySet<number>, i: number, j: number) {
   return cells.has(i % layer) || cells.has(j % layer);
 }

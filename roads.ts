@@ -7,6 +7,7 @@ import {
   surfaceSlope,
   extraWeatherSpeed,
   loadDelay,
+  wearSpeedFactor,
 } from "./road-classes.ts";
 import { advanced, laneOK, key as roadKey, pair } from "./mobility.ts";
 import { cfg as c } from "./config.ts";
@@ -189,6 +190,7 @@ export function route(
   from = -1,
   blocked: Record<string, number> = {},
   weather = 0,
+  condition: Record<string, {wear:number}> = {},
 ) {
   if (start === end) return [start];
   if (!net[start]?.length || !net[end]?.length) return [];
@@ -255,11 +257,11 @@ export function route(
         a =
           d +
           ((3600 * c.km) /
-            Math.min(
+            (Math.min(
               posted,
               limit(e, v, angle) * extraWeatherSpeed(e.type, weather),
               variableCap(e, weather, load[roadKey(i, j)] || 0),
-            )) *
+            ) * (v === 5 ? 1 : wearSpeedFactor(condition[roadKey(i,j)]?.wear ?? 0)))) *
             (v < 4 ? guidanceFactor(e, end) : 1) +
           (load[roadKey(i, j)] || 0) / (e.lanes - (blocked[pair(i, j)] || 0)) +
           loadDelay(e, load[roadKey(i, j)] || 0) +

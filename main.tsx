@@ -5,7 +5,7 @@ import { initialUrbanNetwork } from "./urban";
 import { roadCatalog, structureCatalog, isMotorway } from "./config.ts";
 import { CityModal, CityDirectory } from "./city-modal";
 import type { CityActive } from "./city-stats";
-import { roadProfile, roadSafetyGrade, ruralSurface } from "./road-classes";
+import { roadProfile, roadSafetyGrade, ruralSurface, wearSpeedFactor } from "./road-classes";
 import { miniTerrain } from "./overview";
 import { constructionPlan, workNotices } from "./construction";
 import {
@@ -1341,6 +1341,9 @@ function Inspector() {
     town = board.w.cities.find((a) => a.i === cell),
     facility = get().state.region.facilities.find((f) => f.i === cell);
   let [all, batch] = useState(false);
+  const roadWear=e?Math.max(get().state.ops.stats[i+"-"+e.to]?.wear??0,
+    get().state.ops.stats[e.to+"-"+i]?.wear??0):0;
+  const repairPending=e&&get().state.ops.incidents.some(a=>pair(a.i,a.j)===pair(i,e.to));
   function patch(p: Partial<Rules>) {
     let next = { ...net },
       price = 0;
@@ -1556,10 +1559,21 @@ function Inspector() {
             <span>
               <small>Desgaste</small>
               <b>
-                {Math.round(get().state.ops.stats[i + "-" + e.to]?.wear ?? 0)}%
+                {Math.round(roadWear)}%
               </b>
             </span>
           </div>
+          {e.type!==8 && e.type!==9 && <div className="road-condition">
+            <div className="row"><strong>Estado del firme</strong>
+              <b className={roadWear>=cfg.repairAt?"danger":roadWear>=30?"status-warn":"status-ok"}>{Math.round(100-roadWear)}% · {roadWear>=cfg.repairAt?"Crítico":roadWear>=30?"Desgastado":"Bueno"}</b></div>
+            <progress aria-label="Conservación del firme" max={100} value={100-roadWear}/>
+            <small>{roadWear>0?("Velocidad hasta −"+Math.round((1-wearSpeedFactor(roadWear))*100)+"% · mayor riesgo de accidente."):"Los vehículos deterioran el firme; un camión desgasta cuatro veces más que un coche."}</small>
+            <button type="button" className="closure-action" disabled={!!repairPending||roadWear<0.1||(!game.free&&get().state.cash<cfg.repair*2)}
+              onClick={()=>send({action:"work",i,j:e.to,value:2})}>
+              <Construction size={16}/> Reparar firme · {game.free?"Sin coste":(cfg.repair*2)+" monedas"}
+            </button>
+            {repairPending&&<small>Hay una intervención activa en este tramo.</small>}
+          </div>}
           {e.lanes > 0 && e.type !== 8 && e.type !== 9 && (
             <label>
               Peaje · {e.toll ?? 0} monedas

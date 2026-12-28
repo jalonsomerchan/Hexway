@@ -3,6 +3,7 @@ import {
   directionalTraffic,
   recentVolume,
   volumeSmoothing,
+  wearForVehicle,
 } from "./road-classes.ts";
 import { refreshFacilities } from "./region.ts";
 import { alternative } from "./challenges.ts";
@@ -287,7 +288,7 @@ export function record(o: Ops, a: Car, t: number, edge?: Edge) {
   m.wear = Math.min(
     100,
     m.wear +
-      (a.v === 2 || a.v === 3 ? c.wearHeavy : c.wearCar) *
+      wearForVehicle(a.v) *
         (edge ? roadProfile(edge.type).wear : 1),
   );
 }
@@ -484,7 +485,9 @@ export function sample(sim: Sim) {
                 ? "Cruce y visibilidad"
                 : urban && a.s > 40
                   ? "Velocidad urbana"
-                  : o.weather
+                  : m.wear>=c.repairAt
+                    ? "Firme degradado"
+                    : o.weather
                     ? "Meteorología y frenado"
                     : gapRisk + brakingRisk > 0.3
                       ? "Distancia de seguridad y frenado"

@@ -150,7 +150,7 @@ export function riskFactor(
       urbanRisk +
       junction +
       gapRisk +
-      wear / 100 +
+      Math.max(0,Math.min(100,wear)) / 100 * c.wearRiskIncrease +
       weather * 0.55) *
       (e.bump || e.raised ? 0.45 : 1) *
       (e.radar ? 0.82 : 1) *

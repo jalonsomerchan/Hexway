@@ -1,6 +1,7 @@
-import { dist, rand, type World } from "./world.ts";
+import { dist, rand, layer, type World } from "./world.ts";
 import type { Facility } from "./region.ts";
 import type { Sim } from "./sim.ts";
+import { cfg as c } from "./config.ts";
 
 export const developmentKinds = {
   neighborhood: 3,
@@ -11,6 +12,9 @@ export const freight = (kind: number) =>
   kind === 2 || kind === developmentKinds.industry;
 export const urbanSite = (kind: number) =>
   kind >= developmentKinds.neighborhood;
+export type GrowthWeek = { completed:number; delay:number; partners:Record<number,number> };
+export type GrowthReport = { added:number; completed:number; reliability:number; delay:number; reason:"isolated"|"low-demand"|"congested"|"growing"|"limit" };
+export type BypassMission = { city:number; from:number; to:number; mode:number; created:number; before:Sample; after:Sample; avoided:number; won:boolean };
 export type Sample = { n: number; seconds: number; delay: number };
 export type TrafficMission = {
   from: number;
@@ -37,6 +41,12 @@ export const average = (s: Sample, field: "delay" | "seconds") =>
   s.n ? s[field] / s.n : 0;
 export const cityDevelopment = () => ({
   basePopulation: {} as Record<number, number>,
+  growthWeek: {} as Record<number, GrowthWeek>,
+  growthReport: {} as Record<number, GrowthReport>,
+  nextIndustryTry: c.industryFirst,
+  bypassCandidates: {} as Record<string, Sample>,
+  bypass: null as BypassMission | null,
+  bypassRewards: [] as number[],
   lastExpansion: 0,
   nextHospitalTry: 30,
   hospital: -1,
@@ -67,6 +77,18 @@ export function develop(
       if (f) d.hospital = f.i;
     }
   }
+  // Independent industrial opportunities appear even in a region which has
+  // not yet grown: the player can choose when they are worth connecting.
+  if (s.time >= d.nextIndustryTry) {
+    d.nextIndustryTry = s.time + c.industryInterval;
+    const industries = s.region.facilities.filter(f=>f.kind===developmentKinds.industry);
+    const candidates = w.cities.filter(city=>!industries.some(f=>f.city===city.i))
+      .sort((a,b)=>Number(sim.intercity.has(b.i))-Number(sim.intercity.has(a.i)) || b.pop-a.pop || a.i-b.i);
+    if (industries.length < Math.min(c.industryLimit,Math.max(1,Math.ceil(w.cities.length/2)))) {
+      for (const city of candidates.slice(0,6))
+        if (create(developmentKinds.industry,city.i)) break;
+    }
+  }
   if (s.time - d.lastExpansion < 12) return;
   const districts = s.region.facilities.filter(
     (f) =>
@@ -80,15 +102,13 @@ export function develop(
   }
   for (const city of w.cities) {
     d.basePopulation[city.i] ??= city.pop;
-    const count = districts.filter((f) => f.city === city.i).length;
-    if (
-      count >= 2 ||
-      city.pop <
-        Math.ceil(d.basePopulation[city.i] * (count === 0 ? 1.045 : 1.095))
-    )
-      continue;
-    const type =
-      count === 0 ? developmentKinds.neighborhood : developmentKinds.industry;
+    const neighborhood=districts.some(f=>f.city===city.i && f.kind===developmentKinds.neighborhood);
+    const industry=districts.some(f=>f.city===city.i && f.kind===developmentKinds.industry);
+    if(neighborhood&&industry) continue;
+    const type=neighborhood?developmentKinds.industry:developmentKinds.neighborhood;
+    if(city.pop<Math.ceil(d.basePopulation[city.i]*(neighborhood?1.095:1.045))) continue;
+    if(type===developmentKinds.industry && districts.filter(f=>f.kind===type).length >=
+      Math.min(c.industryLimit,Math.max(1,Math.ceil(w.cities.length/2)))) continue;
     if (create(type, city.i)) {
       d.lastExpansion = s.time;
       break;
@@ -103,8 +123,10 @@ export function siteWeight(f: Facility, time: number, day: number) {
     Math.max(0, 1 - Math.abs(hour - center) / width);
   if (f.kind === developmentKinds.neighborhood)
     return 1.3 + Math.max(peak(8, 3), peak(18, 3)) * 1.2;
+  if (f.kind === developmentKinds.industry)
+    return 1.45 + 1.5 * Math.max(peak(7, 4), peak(15, 4));
   if (freight(f.kind))
-    return 0.8 + (f.kind === 4 ? 1.2 : 1) * Math.max(peak(7, 4), peak(15, 4));
+    return 0.8 + Math.max(peak(7, 4), peak(15, 4));
   if (f.kind === developmentKinds.hospital) return 0.65 + peak(11, 6);
   return 1;
 }
@@ -187,6 +209,93 @@ function routeSample(samples: Record<string, Sample>, key: string) {
 // All baselines and subsequent results use completed real trips, identical
 // origin/destination and equally sized non-overlapping samples. Trucks and commuter
 // services cannot create funding by changing the measurement scope.
+export function populationDemand(sim:Sim) {
+  const d=sim.state.region.development;
+  let actual=0, baseline=0;
+  for(const city of sim.w.cities) {
+    d.basePopulation[city.i] ??= city.pop;
+    actual+=city.pop; baseline+=d.basePopulation[city.i];
+  }
+  return Math.max(1,Math.min(c.growthPopulationLimit,actual/Math.max(1,baseline)));
+}
+function reciprocal(sim:Sim, a:number,b:number) {
+  return sim.path(a,b,0).length>1 && sim.path(b,a,0).length>1;
+}
+export function applyCityGrowth(sim:Sim) {
+  const s=sim.state,d=s.region.development;
+  for(const city of sim.w.cities) {
+    const row=d.growthWeek[city.i] ?? {completed:0,delay:0,partners:{}},
+      completed=row.completed,
+      delay=completed?row.delay/completed:0,
+      reliability=completed/Math.max(1,completed+(s.unmet[city.i]??0)),
+      limit=Math.max(city.pop,Math.round((d.basePopulation[city.i]??city.pop)*c.growthPopulationLimit));
+    const partners=Object.keys(row.partners).map(Number).sort((a,b)=>row.partners[b]-row.partners[a]).slice(0,6);
+    const linked=partners.some(other=>reciprocal(sim,city.i,other));
+    let reason:GrowthReport["reason"]="low-demand",added=0;
+    if(!sim.intercity.has(city.i) || (completed>=c.growthMinimumTrips && !linked)) reason="isolated";
+    else if(completed<c.growthMinimumTrips) reason="low-demand";
+    else if(reliability<c.growthMinimumReliability || delay>c.growthMaxDelay) reason="congested";
+    else if(city.pop>=limit) reason="limit";
+    else {
+      reason="growing";
+      const quality=Math.max(0,Math.min(1,1-delay/c.growthMaxDelay));
+      added=Math.min(limit-city.pop,Math.max(1,Math.round(city.pop*c.growth*(0.6+0.4*quality))));
+      city.pop+=added;
+    }
+    d.growthReport[city.i]={added,completed,reliability,delay,reason};
+  }
+  d.growthWeek={};
+  return populationDemand(sim);
+}
+function recordGrowth(sim:Sim,from:number,to:number,v:number,delay:number){
+  if(v>=4) return;
+  const rows=sim.state.region.development.growthWeek;
+  for(const [city,other] of [[from,to],[to,from]]) {
+    const row=rows[city]??={completed:0,delay:0,partners:{}};
+    row.completed++;
+    row.delay+=delay;
+    row.partners[other]=(row.partners[other]??0)+1;
+  }
+}
+function recordBypass(sim:Sim,from:number,to:number,v:number,born:number,delay:number,path:number[]){
+  if((v!==0 && v!==2)||path[0]!==from||path.at(-1)!==to) return;
+  const d=sim.state.region.development,time=sim.state.time,seconds=time-born;
+  const passed=new Set<number>();
+  for(const tile of path) {
+    const city=sim.urbanOwner.get(tile%layer);
+    if(city!==undefined && city!==from && city!==to) passed.add(city);
+  }
+  let m=d.bypass;
+  if(m && !m.won) {
+    if(m.from!==from||m.to!==to||m.mode!==v||born<m.created) return;
+    add(m.after,seconds,delay);
+    if(!passed.has(m.city)) m.avoided++;
+    if(m.after.n>=c.bypassSamples) {
+      // Preserve legal access to the city itself. Closing/demolishing it is
+      // not a successful bypass, even if cars can now avoid the urban area.
+      if(m.avoided/m.after.n>=c.bypassAvoided &&
+        average(m.after,"seconds")<=average(m.before,"seconds")*c.bypassMaxTimeRatio &&
+        (reciprocal(sim,m.city,m.from)||reciprocal(sim,m.city,m.to))) {
+        m.won=true;
+        if(!d.bypassRewards.includes(m.city)) {
+          d.bypassRewards.push(m.city);
+          if(!sim.free){sim.state.cash+=c.bypassReward;sim.state.earned+=c.bypassReward;d.grants+=c.bypassReward;}
+        }
+      } else {m.after=blank();m.avoided=0;}
+    }
+    return;
+  }
+  for(const city of passed){
+    if(d.bypassRewards.includes(city)) continue;
+    const sample=routeSample(d.bypassCandidates,[city,from,to,v].join("-"));
+    add(sample,seconds,delay);
+    if(sample.n>=c.bypassSamples) {
+      d.bypass={city,from,to,mode:v,created:time,before:{...sample},after:blank(),avoided:0,won:false};
+      d.bypassCandidates={};
+      return;
+    }
+  }
+}
 export function recordRegionalTrip(
   sim: Sim,
   from: number,
@@ -194,14 +303,17 @@ export function recordRegionalTrip(
   v: number,
   born: number,
   delay: number,
+  path?: number[],
 ) {
   if (
-    v !== 0 ||
     !sim.w.cities.some((c) => c.i === from) ||
     !sim.w.cities.some((c) => c.i === to) ||
     from === to
   )
     return;
+  recordGrowth(sim,from,to,v,delay);
+  if(path) recordBypass(sim,from,to,v,born,delay,path);
+  if(v!==0) return;
   const d = sim.state.region.development,
     time = sim.state.time,
     seconds = time - born;

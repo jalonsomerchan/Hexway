@@ -23,7 +23,7 @@ export function objective(s: Ledger) {
       ? { label: "Viajes sin colas largas", value: s.fast }
       : { label: "Viajes completados", value: s.weekly };
 }
-export function settle(s: Ledger, w: World, free: boolean, maint: number) {
+export function settle(s: Ledger, _w: World, free: boolean, maint: number) {
   if (!free && objective(s).value >= s.target && s.wins < s.week) {
     s.cash += c.grant;
     s.earned += c.grant;
@@ -39,8 +39,6 @@ export function settle(s: Ledger, w: World, free: boolean, maint: number) {
     s.spent += maint;
     s.bad = s.cash < 0 || s.weekly < s.failed * 0.05 ? s.bad + 1 : 0;
   }
-  for (let b of w.cities)
-    if (s.served.includes(b.i)) b.pop = Math.round(b.pop * (1 + c.growth));
   s.week++;
   s.goal =
     s.people && s.week % 3 === 2 ? 1 : s.fast > 8 && s.week % 3 === 0 ? 2 : 0;
