@@ -74,7 +74,7 @@ test("actual simulation records departures, demand, completions, arrivals and in
     arrived = rows.reduce((n, r) => n + total(r.arrived), 0);
   assert.ok(started > 0 && refused > 0 && completed > 0);
   assert.equal(completed, arrived);
-  assert.equal(completed, state.done);
+  assert.equal(completed, state.done + state.localCompleted);
   assert.equal(
     started,
     completed + s.state.cars.filter((c) => !c.rescue).length,

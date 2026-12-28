@@ -43,7 +43,7 @@ import {
 } from "./development.ts";
 import { cfg as c } from "./config.ts";
 import { type Net, type Edge, walkable, route, side, upkeep } from "./roads.ts";
-import { type World, rand } from "./world.ts";
+import { type World, rand, cityRadius, dist, id as tileId, X, Y, layer } from "./world.ts";
 import {
   regional,
   regionalTick,
@@ -77,6 +77,8 @@ export function initial() {
     seconds: 0,
     seq: 0,
     due: 0,
+    localDue: 0,
+    localCompleted: 0,
     served: [] as number[],
     crossings: [] as Crossing[],
     cars: [] as Car[],
@@ -93,6 +95,7 @@ export type Car = {
   wait: number;
   born: number;
   origin?: number;
+  localCity?: number; // local trip, counted in city mobility rather than regional objectives
   delay?: number;
   rescue?: number;
   visual?: number;
@@ -116,9 +119,48 @@ export class Sim {
   components = new Map<number, number>();
   intercity = new Set<number>();
   revLinks: [number, Edge][] = [];
+  localNetworks = new Map<number, Net>();
+  localNodes = new Map<number, number[]>();
+  // Build small per-city route graphs only when a road changes, not each tick.
+  refreshLocalNetworks() {
+    this.localNetworks.clear();
+    this.localNodes.clear();
+    for (const city of this.w.cities) {
+      const radius = cityRadius(city), net: Net = {};
+      const local = (i: number) => i >= 0 && i < layer &&
+        X(i) < this.w.n && Y(i) < this.w.n &&
+        dist(city.i, i) <= radius && this.urban.has(i);
+      for (let dy = -radius; dy <= radius; dy++)
+        for (let dx = -radius; dx <= radius; dx++) {
+          const x = X(city.i) + dx, y = Y(city.i) + dy;
+          if (x < 0 || y < 0 || x >= this.w.n || y >= this.w.n) continue;
+          const i = tileId(x, y);
+          if (!local(i)) continue;
+          const edges = this.net[i]?.filter(e => local(e.to) &&
+            !isMotorway(e.type) && ![11,12,13,15].includes(e.type));
+          if (edges?.length) net[i] = edges;
+        }
+      const nodes = Object.keys(net).map(Number).filter(i =>
+        net[i].some(e => e.access && !e.barrier && e.lanes));
+      if (nodes.length >= 3) {
+        this.localNetworks.set(city.i, net);
+        this.localNodes.set(city.i, nodes);
+      }
+    }
+  }
+  localPath(city: number, from: number, to: number, v: number, incoming = -1, ignoreClosures = false) {
+    const net = this.localNetworks.get(city);
+    if (!net || !net[from] || !net[to]) return [];
+    return route(net, from, to, v, this.load, incoming, ignoreClosures ? {} : this.blocked, this.state.ops.weather);
+  }
+  carPath(a: Car, from: number, to: number, incoming = -1) {
+    return a.localCity === undefined ? this.path(from, to, a.v, incoming) :
+      this.localPath(a.localCity, from, to, a.v, incoming);
+  }
   equipment() {
     this.components = roadComponents(this.net);
     this.intercity = intercityCenters(this.w, this.components);
+    this.refreshLocalNetworks();
     this.panels = [];
     this.revLinks = [];
     for (const k in this.net)
@@ -140,7 +182,7 @@ export class Sim {
       if (!affected(a.p, a.k) || a.v === 5) continue;
       const n = a.x > 0 ? a.k + 1 : a.k;
       if (n >= a.p.length - 1) continue;
-      const r = this.path(a.p[n], a.p.at(-1)!, a.v, a.p[n - 1] ?? -1);
+      const r = this.carPath(a, a.p[n], a.p.at(-1)!, a.p[n - 1] ?? -1);
       if (r.length) a.p = [...a.p.slice(0, n), ...r];
     }
   }
@@ -156,6 +198,8 @@ export class Sim {
     public state = initial(),
   ) {
     this.state.cityTraffic ??= cityTraffic(this.state.time);
+    this.state.localDue ??= 0;
+    this.state.localCompleted ??= 0;
     this.urban = urbanTiles(w);
     this.equipment();
     this.maint = upkeep(net);
@@ -309,7 +353,7 @@ export class Sim {
             (a.rescue || e.mask & (1 << a.v)),
         );
       if (edge && a.x === 0 && (this.blocked[pair(i, j)] ?? 0) >= edge.lanes) {
-        const bypass = this.path(i, end, a.v, a.p[a.k - 1] ?? -1);
+        const bypass = this.carPath(a, i, end, a.p[a.k - 1] ?? -1);
         if (bypass.length > 1) {
           a.p = bypass;
           a.k = 0;
@@ -321,9 +365,11 @@ export class Sim {
           return true;
         }
       }
-      let p = edge ? this.path(j, end, a.v, i) : this.path(i, end, a.v);
+      let p = edge ? this.carPath(a, j, end, i) : this.carPath(a, i, end);
       if (!p.length && Object.keys(this.blocked).length)
-        p = route(
+        p = a.localCity !== undefined ?
+          this.localPath(a.localCity, edge ? j : i, end, a.v, edge ? i : -1, true) :
+          route(
           net,
           edge ? j : i,
           end,
@@ -335,11 +381,11 @@ export class Sim {
         );
       if (!p.length || (!edge && p.length === 1)) {
         if (!a.rescue) {
-          this.miss(a.origin);
+          if (a.localCity === undefined) this.miss(a.origin);
           if (a.born >= s.cityTraffic.since)
             recordCityTraffic(
               s.cityTraffic,
-              a.origin ?? a.p[0],
+              a.localCity ?? a.origin ?? a.p[0],
               a.v,
               "cancelled",
             );
@@ -365,6 +411,86 @@ export class Sim {
       a.k = 0;
       return true;
     });
+  }
+  spawnLocal(index: Map<string, Car[]>, closed: Set<string>) {
+    const s = this.state;
+    if (s.cars.length >= c.maxCars) return;
+    const active = new Map<number, number>();
+    for (const a of s.cars)
+      if (a.localCity !== undefined)
+        active.set(a.localCity, (active.get(a.localCity) ?? 0) + 1);
+    const pool = this.w.cities.filter(city => this.localNodes.has(city.i) &&
+      (active.get(city.i) ?? 0) < Math.min(24, Math.max(3, Math.ceil(city.pop / 750))));
+    if (!pool.length) return;
+    const weight = (city: World["cities"][number]) => Math.sqrt(city.pop) /
+      (1 + (active.get(city.i) ?? 0));
+    const id = ++s.seq;
+    let draw = rand(id * 193 + this.w.seed) * pool.reduce((sum, city) => sum + weight(city), 0);
+    const city = pool.find(city => (draw -= weight(city)) <= 0) ?? pool[0];
+    const nodes = this.localNodes.get(city.i)!;
+    const r = rand(id * 137 + this.w.seed);
+    const v = r < .57 ? 0 : r < .69 ? 1 : r < .88 ? 4 : 5;
+    // Distinct neighbourhood endpoints, e.g. centre to residential streets or
+    // two outer streets through a junction. Never circle a road just for traffic.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const from = nodes[Math.floor(rand(id * 71 + attempt * 19) * nodes.length)];
+      const to = nodes[Math.floor(rand(id * 113 + attempt * 37) * nodes.length)];
+      if (from === to || dist(from,to) < 2) continue;
+      const p = this.localPath(city.i, from, to, v);
+      if (p.length < 3 || new Set(p).size !== p.length) continue;
+      if (this.launch(index, closed, id, p, v, false, undefined, city.i)) return;
+    }
+  }
+  launch(index: Map<string, Car[]>, closed: Set<string>, id: number, p: number[], v: number,
+    visit = false, visitSite?: number, localCity?: number) {
+    const s = this.state, origin = localCity ?? p[0];
+    let edge = this.net[p[0]].find((e) => e.to === p[1])!,
+      l =
+        v === 5
+          ? -1
+          : (Array.from({ length: edge.lanes }, (_, m) => m).find(
+              (m) =>
+                m >= (this.blocked[pair(p[0], p[1])] || 0) &&
+                laneOK(edge, m, v, p.length > 2 ? side(p[1], p[2]) : -1),
+            ) ?? -2);
+    if (l === -2 || closed.has(pair(p[0], p[1]))) {
+      if (localCity === undefined) {
+        recordCityTraffic(s.cityTraffic, origin, v, "refused");
+        this.miss(origin);
+      }
+      return false;
+    }
+    if (
+      index
+        .get(pair(p[0], p[1]))
+        ?.some(
+          (a) =>
+            a.p[a.k] === p[0] &&
+            a.p[a.k + 1] === p[1] &&
+            a.l === l &&
+            a.x <
+              (c.lengths[a.v] + c.lengths[v]) / 2 +
+                c.clearanceGap * c.weatherGap[s.ops.weather],
+        )
+    ) {
+      if (localCity === undefined) {
+        recordCityTraffic(s.cityTraffic, origin, v, "refused");
+        this.miss(origin);
+      }
+      return false;
+    }
+    const laneOccupants = index.get(pair(p[0],p[1])) ?? [];
+    if (localCity !== undefined && laneOccupants.filter(a =>
+      a.p[a.k] === p[0] && a.p[a.k+1] === p[1] && a.l === l).length >= 3) return false;
+    recordCityTraffic(s.cityTraffic, origin, v, "started");
+    s.cars.push({
+      id, origin: p[0], localCity, p, k: 0, x: 0, s: 0, v, l, wait: 0,
+      born: s.time, facilityVisit: visit, visitSite,
+    });
+    const token = pair(p[0], p[1]);
+    if (!index.has(token)) index.set(token, []);
+    index.get(token)!.push(s.cars.at(-1)!);
+    return true;
   }
   spawn(index: Map<string, Car[]>, closed: Set<string>, facility = false) {
     let s = this.state,
@@ -472,58 +598,10 @@ export class Sim {
       this.miss(origin);
       return;
     }
-    let edge = this.net[p[0]].find((e) => e.to === p[1])!,
-      l =
-        v === 5
-          ? -1
-          : (Array.from({ length: edge.lanes }, (_, m) => m).find(
-              (m) =>
-                m >= (this.blocked[pair(p[0], p[1])] || 0) &&
-                laneOK(edge, m, v, p.length > 2 ? side(p[1], p[2]) : -1),
-            ) ?? 0);
-    if (closed.has(pair(p[0], p[1]))) {
-      recordCityTraffic(s.cityTraffic, origin, v, "refused");
-      this.miss(origin);
-      return;
-    }
-    if (
-      index
-        .get(pair(p[0], p[1]))
-        ?.some(
-          (a) =>
-            a.p[a.k] === p[0] &&
-            a.p[a.k + 1] === p[1] &&
-            a.l === l &&
-            a.x <
-              (c.lengths[a.v] + c.lengths[v]) / 2 +
-                c.clearanceGap * c.weatherGap[s.ops.weather],
-        )
-    ) {
-      recordCityTraffic(s.cityTraffic, origin, v, "refused");
-      this.miss(origin);
-      return;
-    }
-    recordCityTraffic(s.cityTraffic, origin, v, "started");
-    s.cars.push({
-      id,
-      origin: p[0],
-      p,
-      k: 0,
-      x: 0,
-      s: 0,
-      v,
-      l,
-      wait: 0,
-      born: s.time,
-      facilityVisit: visit,
-      visitSite,
-    });
+    if (!this.launch(index, closed, id, p, v, visit, visitSite)) return;
     if (facility && returning) {
       rgn.returns.splice(rgn.returns.indexOf(returning), 1);
     }
-    const token = pair(p[0], p[1]);
-    if (!index.has(token)) index.set(token, []);
-    index.get(token)!.push(s.cars.at(-1)!);
   }
   step(demand = 1, dt = c.step) {
     let s = this.state,
@@ -559,7 +637,7 @@ export class Sim {
         const i = a.p[a.k],
           j = a.p[a.k + 1],
           dest = a.p.at(-1)!;
-        const p = this.path(j, dest, a.v, i);
+        const p = this.carPath(a, j, dest, i);
         if (p.length > 1 && p[0] === j) a.p = [...a.p.slice(0, a.k + 1), ...p];
       }
       for (const [id, p] of this.cache)
@@ -575,7 +653,10 @@ export class Sim {
     );
     s.region.facilityDue += dt * demand * Math.min(3, connected * 0.22);
     if (s.region.event) s.due += dt * demand * 0.8;
-    if (s.due >= 1 || s.region.facilityDue >= 1) {
+    // Independent, population-scaled local traffic persists even when no city
+    // has an interurban connection. Keep a region-wide rate ceiling.
+    s.localDue += dt * demand * Math.min(3, this.localNodes.size * .18) * (peak ? 1.25 : .85);
+    if (s.due >= 1 || s.localDue >= 1 || s.region.facilityDue >= 1) {
       const index = new Map<string, Car[]>(),
         closed = new Set<string>();
       for (const a of s.cars) {
@@ -588,6 +669,10 @@ export class Sim {
       while (s.due >= 1) {
         s.due--;
         this.spawn(index, closed);
+      }
+      while (s.localDue >= 1) {
+        s.localDue--;
+        this.spawnLocal(index, closed);
       }
       while (s.region.facilityDue >= 1) {
         s.region.facilityDue--;
@@ -1054,6 +1139,16 @@ export class Sim {
             end.add(a.id);
             if (a.rescue) {
               respond(this, a.rescue, v);
+              continue;
+            }
+            if (a.localCity !== undefined) {
+              s.localCompleted++;
+              if (a.born >= s.cityTraffic.since) {
+                recordCityTraffic(s.cityTraffic, a.localCity, v, "finished");
+                recordCityTraffic(s.cityTraffic, a.localCity, v, "arrived");
+              }
+              // Local activity influences real traffic/safety but cannot be used
+              // to farm intercity objectives, fares, or population bonuses.
               continue;
             }
             if (a.usedRamp) s.ops.servedRamp++;

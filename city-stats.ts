@@ -49,7 +49,7 @@ export function activeCityTraffic(cars: Car[], time: number): CityActive {
   const sites: CityActive["sites"] = {};
   for (const car of cars) {
     if (car.rescue || car.v < 0 || car.v >= modes.length) continue;
-    const i = car.origin ?? car.p[0];
+    const i = car.localCity ?? car.origin ?? car.p[0];
     if (i === undefined || i < 0) continue;
     const a = (sites[i] ??= modeCounts());
     a[car.v]++;

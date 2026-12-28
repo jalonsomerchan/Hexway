@@ -1103,7 +1103,7 @@ function Roads() {
   const category = structureCatalog.includes(road) ? 1 : 0;
   const [size, resize] = useState(1),
     [count, resizeLanes] = useState(1),
-    circle = ring(board.net, path[0], count, size);
+    circle = ring(board.net, path[0], count, size, false, w);
   const works =
     path.length > 1
       ? constructionPlan(
@@ -1114,7 +1114,9 @@ function Roads() {
       : undefined;
   const canBuild = (cost: number) => !b.error && (free || state.cash >= cost);
   const confirmRoad = () => { if (b.error) return notify(b.error); change(b.next, b.total); };
-  const confirmCircle = () => change(circle.next, circle.total);
+  const circleIssue = circle.error || problem(circle.next) || urbanConstructionProblem(w, board.net, circle.next);
+  const canBuildCircle = !circleIssue && (free || state.cash >= circle.total);
+  const confirmCircle = () => { if (circleIssue) return notify(circleIssue); change(circle.next, circle.total); };
   return (
     <>
       <section className="roads">
@@ -1227,9 +1229,9 @@ function Roads() {
             {roadProfile(road).description}
           </small>
         )}
-        <small className="urban-rule">Zona urbana: solo Urbana y Peatonal (30 km/h). Las conexiones interurbanas pasan a Urbana al entrar en ciudad.</small>
+        <small className="urban-rule">Zona urbana: Urbana y Peatonal (30 km/h), también rotondas en cruces compatibles. Las conexiones interurbanas pasan a Urbana al entrar.</small>
         {!!b.urbanCount && <small className="urban-rule">{b.urbanCount} tramos de tipo Urbana (incluido en el coste).</small>}
-        {b.error && <small className="danger">{b.error}</small>}
+        {road !== 14 && b.error && <small className="danger">{b.error}</small>}
         {!free && state.region.tier < 2 && (
           <small>
             Desbloqueos:{" "}
@@ -1252,12 +1254,12 @@ function Roads() {
                   ? "Toca un cruce"
                   : "Botón izquierdo: elige un cruce"}
               </small>
-            ) : circle.error ? (
-              <small>{circle.error}</small>
+            ) : circleIssue ? (
+              <small>{circleIssue}</small>
             ) : (
               <button
                 className="active"
-                disabled={!canBuild(circle.total)}
+                disabled={!canBuildCircle}
                 onClick={confirmCircle}
               >
                 Crear · {circle.total}
@@ -1315,14 +1317,14 @@ function Roads() {
           </div>
         )}
       </section>
-      {road === 14 && path.length > 0 && !circle.error ? (
+      {road === 14 && path.length > 0 && !circleIssue ? (
         <BuildBubble
           board={board}
           anchor={path[0]}
           title="Rotonda"
           cost={circle.total}
           works={constructionPlan(board.net, circle.next)}
-          canBuild={canBuild(circle.total)}
+          canBuild={canBuildCircle}
           cancel={() => set({ path: [] })}
           confirm={confirmCircle}
         />

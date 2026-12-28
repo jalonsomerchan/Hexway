@@ -8,6 +8,8 @@ import { operations } from "./operations.ts";
 import type { Save } from "./save.ts";
 export function migrate(s: Save): Save {
   s.state.cityTraffic ??= cityTraffic(s.state.time);
+  s.state.localDue ??= 0;
+  s.state.localCompleted ??= 0;
   const oldRegion: Partial<ReturnType<typeof regional>> | undefined =
     s.state.region;
   s.state.region = {

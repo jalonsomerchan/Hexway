@@ -141,7 +141,7 @@ construir, solo se crean nuevas calles Urbanas, Peatonales o sendas de peatones.
 Al trazar una carretera interurbana entre ciudades, sus tramos urbanos se
 adaptan automáticamente a **Urbana**; el panel indica cuántos tramos cambian
 de tipo y calcula el coste real. Las autovías/autopistas y las estructuras
-especiales deben quedar fuera del perímetro y no pueden entrar mediante un
+especiales (salvo las rotondas en cruces compatibles) deben quedar fuera del perímetro y no pueden entrar mediante un
 enlace predefinido o una modificación en bloque. Las circunvalaciones
 automáticas ofrecen radios exteriores (7, 8 y 10; 12, 13 y 15 en la capital).
 
@@ -159,3 +159,8 @@ ciudad con otra ni otorga objetivos o subvenciones.
 ### Analítica anónima
 
 AlonApi recibe una apertura por documento, partidas nuevas (no reanudaciones), construcción confirmada de vías nuevas, conexiones interurbanas, avisos de accidentes, retos/escenarios completados y fin de partida por pérdida. No cuenta tráfico de la simulación por fotograma ni partidas de demostración. Las señales DNT/GPC se respetan y no se conservan identificadores, cookies, IP ni User-Agent completo para analítica; los datos son contadores agregados. El envío no bloquea la partida ni altera el guardado.
+
+### Tráfico urbano y rotondas
+Las redes de arranque siguen siendo pequeñas, pero generan desplazamientos locales reales (coches, furgonetas, bicicletas y peatones) desde el inicio, incluso si una ciudad todavía no tiene conexión interurbana. Cada viaje recorre calles entre dos nodos distintos de la misma ciudad; respeta sentidos, límites, cruces, obras y restricciones de acceso. La población y la capacidad limitan la densidad. Los desplazamientos aparecen en las estadísticas de su ciudad; no cuentan como viajes interurbanos, ni desbloquean subvenciones o ingresos regionales artificialmente.
+
+Las rotondas se construyen eligiendo un cruce en Carreteras → Estructuras → Rotonda. Son compatibles con calles urbanas y peatonales que conservan sus tipos, velocidad y accesos. Se mantienen los requisitos de geometría, los costes, los plazos, los cedas de entrada y la prohibición de cruces a nivel en autovías.

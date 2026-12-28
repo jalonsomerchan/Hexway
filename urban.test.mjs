@@ -19,12 +19,12 @@ import {
   limit,
 } from "./roads.ts";
 import { roadComponents } from "./spatial.ts";
-import { laneOK, problem } from "./mobility.ts";
+import { laneOK, problem, ring, normalize, pair } from "./mobility.ts";
 import { posted, physical, targetSpeed } from "./safety.ts";
 import { prefab, layout } from "./interchanges.ts";
 import { editBatch } from "./batch.ts";
 import { prepareScenario } from "./region.ts";
-import { Sim } from "./sim.ts";
+import { Sim, initial } from "./sim.ts";
 
 test("starter networks in all map sizes are connected locally, deterministic, and never link two cities", () => {
   for (const p of mapPresets)
@@ -212,5 +212,99 @@ test("expanded capitals and planned neighbourhoods preserve connectivity, terrai
         "capital remains noticeably larger than the largest normal town",
       );
       assert.ok(keys.length <= w.cities.length * 16 + 36, "sparse bounded startup network");
+    }
+});
+
+test("city junctions with pedestrian-priority streets support ordinary roundabouts, preserving road types and restrictions", () => {
+  for (const seed of [0, 12, 731]) {
+    const w=generate(seed,128,true), n=initialUrbanNetwork(w);
+    const mixed=Object.keys(n).map(Number).find(i => n[i].length>=3 &&
+      n[i].some(e=>e.type===25) && n[i].some(e=>e.type===2));
+    assert.ok(mixed !== undefined);
+    const before=n[mixed].map(e=>({...e}));
+    for (const lanes of [1,2]) {
+      const result=ring(n,mixed,lanes,1,false,w);
+      assert.equal(result.error,"");
+      assert.equal(problem(result.next),"");
+      assert.equal(urbanConstructionProblem(w,n,result.next),"");
+      assert.ok(result.total>=300);
+      assert.equal(result.next[mixed].length,before.length);
+      for (let k=0;k<before.length;k++) {
+        const e=result.next[mixed][k], old=before[k];
+        assert.equal(e.type,old.type);
+        assert.equal(e.lanes,old.lanes);
+        assert.equal(e.speed,old.speed);
+        assert.equal(e.cross,old.cross);
+        assert.equal(e.ring,lanes);
+        assert.equal(normalize({...e}).ring,lanes);
+        if (e.type===25) {
+          assert.equal(laneOK(e,0,2),false);
+          assert.equal(laneOK(e,0,5),true);
+        }
+        assert.equal(result.next[e.to].find(f=>f.to===mixed).approach,2);
+      }
+    }
+    const blocked={...w,t:w.t.slice()};
+    blocked.t[mixed]=7;
+    assert.ok(ring(n,mixed,1,1,false,blocked).error);
+    const invalid=Object.keys(n).map(Number).find(i=>!n[i].some(e=>e.ring)&&n[i].length===1);
+    assert.ok(ring(n,invalid,1,1,false,w).error);
+    const one=ring(n,mixed,1,1,false,w);
+    const removed=ring(one.next,mixed,0,1,false,w);
+    assert.equal(removed.error,"");
+    assert.ok(removed.next[mixed].every(e=>!e.ring));
+    assert.deepEqual(n[mixed],before,"original graph unchanged");
+  }
+});
+
+test("isolated cities produce bounded routed local traffic without granting intercity completion rewards", () => {
+  for (const size of [128,480])
+    for (const seed of [0,12,731]) {
+      const w=generate(seed,size,true), n=initialUrbanNetwork(w), s=new Sim(w,n,false,initial());
+      s.state.region.nextFacility=Infinity;
+      const cap=w.cities.find(c=>c.capital);
+      assert.equal(s.intercity.size,0);
+      assert.ok(s.localNodes.has(cap.i));
+      const modes=new Set(), origins=new Set();
+      for (let k=0;k<1600;k++) {
+        s.step(1);
+        // Inspect every twentieth tick rather than performing repeated scans per lane.
+        if (k%20) continue;
+        const counts=new Map();
+        for (const a of s.state.cars.filter(a=>a.localCity!==undefined)) {
+          const town=w.cities.find(c=>c.i===a.localCity);
+          modes.add(a.v); origins.add(town.i);
+          assert.ok(a.p.length>=3);
+          assert.equal(new Set(a.p).size,a.p.length);
+          assert.ok(a.p.every(i=>dist(i,town.i)<=(town.capital?11:6)));
+          const e=n[a.p[a.k]].find(e=>e.to===a.p[a.k+1]);
+          assert.ok(e && laneOK(e,Math.max(0,a.l),a.v));
+          if (a.v===5) assert.ok(walkable(e));
+          counts.set(town.i,(counts.get(town.i)??0)+1);
+          assert.ok(counts.get(town.i)<=Math.min(24,Math.max(3,Math.ceil(town.pop/750))));
+        }
+      }
+      assert.equal(s.state.done,0);
+      assert.equal(s.state.weekly,0);
+      assert.equal(s.state.wins,0);
+      assert.equal(s.state.served.length,0);
+      assert.ok(s.state.localCompleted>0);
+      assert.ok(modes.has(0) && modes.has(4) && modes.has(5));
+      assert.ok(origins.size>=2);
+      // A city can continue from a save without creating invalid or duplicate trips.
+      const copy=JSON.parse(JSON.stringify(s.state));
+      const restored=new Sim(w,n,false,copy);
+      assert.equal(restored.state.localCompleted,s.state.localCompleted);
+      restored.step(1);
+      assert.equal(new Set(restored.state.cars.map(a=>a.id)).size,restored.state.cars.length);
+      const old=initial(); delete old.localDue; delete old.localCompleted;
+      const migrated=new Sim(w,n,true,old);
+      assert.equal(migrated.state.localDue,0);
+      assert.equal(migrated.state.localCompleted,0);
+      // A closed first link is never used for a fresh local trip.
+      const city=cap.i;
+      for (const [i,es] of Object.entries(s.localNetworks.get(city)))
+        for (const e of es) s.blocked[pair(+i,e.to)]=99;
+      assert.deepEqual(s.localPath(city,...s.localNodes.get(city).slice(0,2),0),[]);
     }
 });

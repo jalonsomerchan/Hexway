@@ -187,14 +187,14 @@ export function CityModal({
       </div>
       <p className="city-note">
         Población real del juego. Conductores, bicicletas y peatones son
-        desplazamientos simulados activos con origen en la ciudad o sus
+        desplazamientos simulados activos dentro de la ciudad o con origen en ella o sus
         instalaciones, en la última medición ({period(live.time)}); no son un
         censo de personas ni vehículos en propiedad y no incluyen emergencias.
       </p>
       <h3>Movilidad registrada</h3>
       <p className="city-note">
         Desde la {period(s.cityTraffic.since)}. Cada intento de viaje con origen
-        identificado cuenta; no se incluyen los cruces peatonales locales. Los
+        identificado cuenta, incluidos los trayectos urbanos; no se incluyen los simples cruces de peatones. Los
         viajes de partidas anteriores al registro solo aparecen en el total
         histórico.
       </p>
