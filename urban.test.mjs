@@ -48,6 +48,7 @@ test("starter networks in all map sizes are connected locally, deterministic, an
           .map(Number)
           .filter((i) => dist(c.i, i) <= 4);
         assert.ok(local.length >= 8, c.name);
+        assert.ok(local.length <= 16, "simple town streets");
         assert.ok(
           local.every((i) => components.get(i) === components.get(c.i)),
         );
@@ -192,7 +193,8 @@ test("expanded capitals and planned neighbourhoods preserve connectivity, terrai
         assert.ok(local.some((i) => n[i].some((e) => e.type === 25)));
         if (c.capital) {
           capitalSize = local.length;
-          assert.ok(local.some((i) => dist(c.i, i) >= 8));
+          assert.ok(local.some((i) => dist(c.i, i) >= 7));
+          assert.ok(local.length <= 36, "capital has a compact pair of avenues");
           const expandedTile = local.find((i) => dist(i, c.i) > 6);
           assert.ok(u.has(expandedTile));
           const edge = n[expandedTile][0];
@@ -200,12 +202,15 @@ test("expanded capitals and planned neighbourhoods preserve connectivity, terrai
             buildCityRoad(w, n, [expandedTile, edge.to], 24).error,
             /Dentro de la ciudad/,
           );
-        } else normalMax = Math.max(normalMax, local.length);
+        } else {
+          assert.ok(local.length <= 16, "town leaves space for player-built roads");
+          normalMax = Math.max(normalMax, local.length);
+        }
       }
       assert.ok(
-        capitalSize >= 2 * normalMax,
-        "capital has at least twice as many road nodes as any normal town",
+        capitalSize >= 1.6 * normalMax,
+        "capital remains noticeably larger than the largest normal town",
       );
-      assert.ok(keys.length < 7000, "bounded startup network generation");
+      assert.ok(keys.length <= w.cities.length * 16 + 36, "sparse bounded startup network");
     }
 });

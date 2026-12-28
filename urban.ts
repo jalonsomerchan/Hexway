@@ -2,10 +2,8 @@ import { defaults, type Net } from "./roads.ts";
 import {
   cityRadius,
   dist,
-  id,
   layer,
   near,
-  Q,
   X,
   Y,
   type World,
@@ -17,18 +15,15 @@ import {
   urbanTiles,
 } from "./urban-zones.ts";
 
-// A hierarchy of collector streets and quiet internal blocks. Coordinates
-// are in a rotated axial basis so the layout follows the neighbouring town.
+// A small pair of streets, rather than a pre-built grid. The player expands
+// each neighbourhood. A capital starts with longer avenues, not a ring road.
 export function initialUrbanNetwork(w: World): Net {
   const net: Net = {},
     cells = urbanTiles(w);
   const link = (a: number, b: number, type: number) => {
     if (net[a]?.some((e) => e.to === b)) return;
     // Municipal infrastructure: no initial player cost, refund or upkeep.
-    for (const [i, j] of [
-      [a, b],
-      [b, a],
-    ])
+    for (const [i, j] of [[a, b], [b, a]])
       (net[i] ??= []).push({
         ...defaults(type),
         to: j,
@@ -37,15 +32,14 @@ export function initialUrbanNetwork(w: World): Net {
       });
   };
   for (const c of w.cities) {
-    const center = c.i,
-      radius = c.capital ? 9 : 4 + (c.pop >= 1900 ? 1 : 0);
-    const spacing = 3;
-    const local = (i: number) =>
+    const center = c.i;
+    const radius = Math.min(c.capital ? 8 : c.pop >= 1900 ? 3 : 2, cityRadius(c));
+    const local = (i: number, margin = radius) =>
       i >= 0 &&
       i < layer &&
       X(i) < w.n &&
       Y(i) < w.n &&
-      dist(center, i) <= Math.min(radius, cityRadius(c)) &&
+      dist(center, i) <= margin &&
       cells.has(i) &&
       w.t[i] <= 2;
     const neighbor = w.cities
@@ -54,109 +48,71 @@ export function initialUrbanNetwork(w: World): Net {
     const axis = near(center)
       .map((i, k) => ({ k, d: neighbor ? dist(i, neighbor.i) : k }))
       .sort((a, b) => a.d - b.d || a.k - b.k)[0].k;
-    const other = (axis + 1) % 6;
-    const a = near(center)[axis],
-      b = near(center)[other];
-    const aq = Q(a) - Q(center),
-      ar = Y(a) - Y(center),
-      bq = Q(b) - Q(center),
-      br = Y(b) - Y(center);
-    const determinant = aq * br - ar * bq;
-    const coords = (i: number) => {
-      const q = Q(i) - Q(center),
-        r = Y(i) - Y(center);
-      return [(q * br - r * bq) / determinant, (aq * r - ar * q) / determinant];
+    // Select the viable pair of crossing axes; on a capital with a barrier,
+    // prefer a longer uninterrupted second avenue over an isolated fragment.
+    const path = (d: number) => {
+      const result = [center];
+      let i = center;
+      for (let l = 0; l < radius; l++) {
+        const j = near(i)[d];
+        if (!local(j)) break;
+        result.push(j);
+        i = j;
+      }
+      return result;
     };
-    const grid = new Map<number, number[]>();
-    const add = (i: number, j: number) => {
-      if (!local(i) || !local(j)) return;
-      (grid.get(i) ?? (grid.set(i, []), grid.get(i)!)).push(j);
-      (grid.get(j) ?? (grid.set(j, []), grid.get(j)!)).push(i);
-    };
-    for (let dy = -radius; dy <= radius; dy++)
-      for (let dx = -radius; dx <= radius; dx++) {
-        const x = X(center) + dx,
-          y = Y(center) + dy;
-        if (x < 0 || y < 0 || x >= w.n || y >= w.n) continue;
-        const i = id(x, y);
-        if (!local(i)) continue;
-        const [u, v] = coords(i);
-        if (v % spacing === 0) add(i, near(i)[axis]);
-        if (u % spacing === 0) add(i, near(i)[other]);
-        // A capital has a peripheral collector ring that joins its neighbourhoods,
-        // not a disconnected ornament. Obstacles can interrupt the ring.
-        if (c.capital && dist(i, center) === 8)
-          for (const j of near(i))
-            if (j > i && dist(j, center) === 8) add(i, j);
+    const axes = [0, 1, 2].map((offset) => {
+      const k = (axis + offset) % 6;
+      return { k, paths: [path(k), path((k + 3) % 6)] };
+    });
+    const length = (entry: typeof axes[number]) =>
+      entry.paths.reduce((sum, p) => sum + p.length - 1, 0);
+    const primary = c.capital
+      ? [...axes].sort((a,b) => length(b) - length(a))[0]
+      : axes[0];
+    const secondary = axes.filter((entry) => entry !== primary)
+      .sort((a,b) => length(b) - length(a))[0];
+    const reachable = new Set([center]);
+    for (const p of [...primary.paths, ...secondary.paths])
+      for (let i = 1; i < p.length; i++) {
+        link(p[i-1], p[i], URBAN_ROAD);
+        reachable.add(p[i]);
       }
-    const seen = new Set([center]),
-      queue = [center];
-    for (const i of queue)
-      for (const j of grid.get(i) ?? []) {
-        link(i, j, URBAN_ROAD);
-        if (!seen.has(j)) {
-          seen.add(j);
-          queue.push(j);
-        }
-      }
-    // A compact block's internal pedestrian-priority shortcut connects two
-    // existing streets. Keep genuine building space between the roads.
-    const alleys: number[][] = [];
-    for (const i of queue) {
-      const [u, v] = coords(i);
-      for (const d of [axis, other]) {
-        if ((d === axis ? v : u) % spacing === 0) continue;
-        let j = i;
-        const path = [i];
-        for (let l = 1; l <= spacing; l++) {
-          j = near(j)[d];
-          if (!local(j)) break;
-          path.push(j);
-          if (seen.has(j)) {
-            if (path.length >= 3) alleys.push(path);
-            break;
-          }
-        }
-      }
-    }
+
+    // One short neighbourhood pedestrian connection in a town and two
+    // in the capital. It connects existing streets where possible.
     let count = 0;
-    const alleyLimit = c.capital ? 12 : c.pop >= 1900 ? 3 : 2;
-    for (const path of alleys) {
+    const alleyLimit = c.capital ? 2 : 1;
+    const candidates = [...reachable].filter(i => i !== center)
+      .sort((a, b) => dist(center,a) - dist(center,b) || a - b);
+    for (const i of candidates) {
       if (count >= alleyLimit) break;
-      if (path.slice(1, -1).some((i) => net[i])) continue;
-      // Alternate the alleys, leaving roughly half the blocks untouched.
-      if (count > 0 && (Q(path[0]) + Y(path[0]) + w.seed) & 1) continue;
-      for (let k = 1; k < path.length; k++)
-        link(path[k - 1], path[k], PEDESTRIAN_STREET);
-      count++;
+      for (const j of near(i)) {
+        if (!local(j, Math.min(radius + 1, cityRadius(c))) || net[j]) continue;
+        const k = near(j).find((v) => v !== i && reachable.has(v) &&
+          !(net[i]?.some(e => e.to === v && e.type === PEDESTRIAN_STREET)));
+        if (k === undefined) continue;
+        link(i, j, PEDESTRIAN_STREET);
+        link(j, k, PEDESTRIAN_STREET);
+        count++;
+        break;
+      }
     }
-    // If geography clips every possible alley, a short side street still
-    // gives access to homes without breaking the collector grid.
+    // A clipped city may have no shortcut. A single connected access is
+    // preferable to adding more collector streets merely to draw a crossing.
     if (!count)
-      outer: for (const i of queue)
+      outer: for (const i of [center, ...candidates])
         for (const j of near(i))
-          if (local(j) && !net[j]) {
-            const k = near(j).find((k) => k !== i && seen.has(k) && local(k));
-            if (k !== undefined) {
-              link(i, j, PEDESTRIAN_STREET);
-              link(j, k, PEDESTRIAN_STREET);
-              break outer;
-            }
+          if (local(j, Math.min(radius + 1, cityRadius(c))) && !net[j]) {
+            link(i, j, PEDESTRIAN_STREET);
+            break outer;
           }
-    // Mark pedestrian crossings on incoming arms near actual intersections.
-    // Shared pedestrian streets don't need zebra markings themselves.
-    for (const i of queue) {
+
+    for (const i of reachable) {
       const arms = net[i] ?? [];
       if (arms.length < 3) continue;
       const urban = arms.filter((e) => e.type === URBAN_ROAD);
       if (urban.length < 2) continue;
-      const [u, v] = coords(i);
-      if (
-        !arms.some((e) => e.type === PEDESTRIAN_STREET) &&
-        i !== center &&
-        (Math.round(u / spacing) + Math.round(v / spacing)) & 1
-      )
-        continue;
       for (const e of urban) e.cross = true;
     }
   }

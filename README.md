@@ -128,12 +128,12 @@ a validación en una Steam Deck física.
 ### Calles de las ciudades
 
 Los centros urbanos disponen de una red municipal inicial en partidas nuevas:
-una cuadrícula axial orientada hacia la ciudad vecina, calles colectoras,
-manzanas con espacio para viviendas y atajos de prioridad peatonal. En cruces
-seleccionados se instalan pasos de peatones reales. Una capital regional de
-10.000–12.999 habitantes tiene mayor extensión, edificios altos y un anillo
-colector conectado donde lo permiten los obstáculos. La red es determinista,
-se adapta al terreno y no conecta ciudades entre sí. Las calles existentes se entregan sin
+dos calles principales cortas orientadas hacia la ciudad vecina, con uno o dos
+accesos de prioridad peatonal. En los cruces reales se instalan pasos de peatones.
+Una capital regional de 10.000–12.999 habitantes conserva su mayor extensión y
+sus edificios altos, pero solo recibe avenidas más largas, sin cuadrícula ni anillo
+preconstruidos. Queda espacio para que el jugador amplíe la red. La red es
+determinista, se adapta al terreno y no conecta ciudades entre sí. Las calles existentes se entregan sin
 coste inicial ni valor de reventa; sus ampliaciones se pagan normalmente.
 
 En el radio urbano (6 hexágonos en ciudades normales y 11 en la capital, excluidos agua y reservas), resaltado al
