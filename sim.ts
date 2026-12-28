@@ -15,7 +15,7 @@ import {
   urbanTiles,
   safetyLedger,
 } from "./safety.ts";
-import { bend, section } from "./geometry.ts";
+import { bend, section, turnAngle } from "./geometry.ts";
 import { consider, spacing, preferred, type Pass } from "./passing.ts";
 import { alternative, bonus } from "./challenges.ts";
 import {
@@ -939,7 +939,7 @@ export class Sim {
           h = p[k + 2],
           e = this.net[i].find((b) => b.to === j)!,
           f = this.net[j]?.find((b) => b.to === h),
-          angle = f ? Math.abs(3 - Math.abs(side(j, i) - side(j, h))) : 0;
+          angle = f ? turnAngle(this.net,i,j,h) : 0;
         const sectors = f?.ring
             ? ringReservation(f, side(j, i), side(j, h))
             : 0,
@@ -974,7 +974,7 @@ export class Sim {
           arcFrom !== undefined &&
           arcTo !== undefined &&
           v !== 5 &&
-          side(arcNode, arcFrom) !== (side(arcNode, arcTo) + 3) % 6
+          turnAngle(this.net,arcFrom,arcNode,arcTo) !== 0
         ) {
           const curve = bend(arcFrom, arcNode, arcTo, this.net);
           travel = curve.length(
@@ -1044,7 +1044,7 @@ export class Sim {
               p[k + 3] !== undefined &&
               f.exclusive < 0
             ) {
-              let turns = Math.abs(side(h, j) - side(h, p[k + 3])) !== 3;
+              let turns = turnAngle(this.net,j,h,p[k+3]) !== 0;
               if ((m === f.lanes - 1) !== turns) continue;
             }
 

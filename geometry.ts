@@ -1,4 +1,4 @@
-import { xy } from "./world.ts";
+import { xy, near, layer } from "./world.ts";
 import type { Net } from "./roads.ts";
 
 export type Pose = { x: number; y: number; angle: number };
@@ -38,11 +38,33 @@ export function section(net: Net, i: number, j: number) {
         : divider + (l < 0 ? ((l + 1) * w) / 2 : (l + 0.5) * w) + core / 2,
   };
 }
+// Only explicitly built vertical corridors are projected. Legacy roads retain
+// their previous shape. Junctions share the same position in both directions.
+export function straightPosition(net: Net, i: number): number[] | undefined {
+  const row = net[i];
+  const x = row?.find(e => e.straightX !== undefined)?.straightX;
+  if (x === undefined || !Number.isFinite(x) || row.some(e => e.ring || (e.straightX !== undefined && e.straightX !== x))) return;
+  const [u,v] = xy(i);
+  if (Math.abs(x-u)>0.50001) return;
+  // Roundabout entries use their original radial hex directions.
+  if (row.some(e => net[e.to]?.[0]?.ring)) return;
+  return [x,v];
+}
+export function turnAngle(net: Net, prev: number, i: number, next: number) {
+  const a = near(i % layer), old = Math.abs(3-Math.abs(a.indexOf(prev % layer)-a.indexOf(next % layer)));
+  const p = straightPosition(net,prev), q = straightPosition(net,i), r = straightPosition(net,next);
+  if (!p && !q && !r) return old;
+  const [u,v] = p ?? xy(prev), [x,y] = q ?? xy(i), [m,n] = r ?? xy(next);
+  const delta = Math.atan2(n-y,m-x)-Math.atan2(y-v,x-u);
+  return Math.min(3,Math.round(Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))*3/Math.PI));
+}
 // Reduce alternating hex steps while keeping junctions and end anchors fixed.
 export function pivot(net: Net, i: number) {
+  const straight = straightPosition(net,i);
+  if (straight) return straight;
   const edges = net[i],
     [x, y] = xy(i);
-  if (!edges || edges.length !== 2 || edges[0].ring) return [x, y];
+  if (!edges || edges.length !== 2 || edges[0].ring || edges.some(e=>e.straightX !== undefined)) return [x, y];
   const a = edges[0].to,
     b = edges[1].to,
     [u, v] = xy(a),

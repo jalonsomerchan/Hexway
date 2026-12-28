@@ -1,3 +1,4 @@
+import { turnAngle } from "./geometry.ts";
 import { cfg as c } from "./config.ts";
 import { type Net, type Edge, side } from "./roads.ts";
 import { canPass, laneOK, key, pair } from "./mobility.ts";
@@ -55,7 +56,7 @@ export function consider(
       f = net[u].find((s) => s.to === v)!,
       token = pair(u, v);
     const angle =
-      w === undefined ? 0 : Math.abs(3 - Math.abs(side(v, u) - side(v, w)));
+      w === undefined ? 0 : turnAngle(net,u,v,w);
     if (
       f.rev ||
       f.type !== e.type ||

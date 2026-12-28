@@ -1,3 +1,4 @@
+import { turnAngle } from "./geometry.ts";
 import { PEDESTRIAN_STREET, urbanTiles as cityTiles } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { variableCap } from "./equipment.ts";
@@ -10,7 +11,7 @@ import {
 } from "./road-classes.ts";
 import { cfg as c } from "./config.ts";
 import { layer, rand, type World } from "./world.ts";
-import { limit, side, signal, type Edge, type Net } from "./roads.ts";
+import { limit, signal, type Edge, type Net } from "./roads.ts";
 import type { Car } from "./sim.ts";
 import type { Metric } from "./operations.ts";
 
@@ -116,7 +117,7 @@ export function junctionVisibility(
   if (w.t[i] === 1 || w.t[j] === 1) x -= 0.25;
   if (w.t[i] === 2 || w.t[j] === 2 || w.t[i] === 3 || w.t[j] === 3) x -= 0.2;
   if (urban) x -= 0.18;
-  if (to !== undefined && Math.abs(3 - Math.abs(side(j, i) - side(j, to))) >= 1)
+  if (to !== undefined && turnAngle(net,i,j,to) >= 1)
     x -= 0.16;
   if ((net[j]?.length ?? 0) >= 4) x -= 0.1;
   return Math.max(0.25, x);

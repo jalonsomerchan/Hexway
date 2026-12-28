@@ -177,3 +177,17 @@ En el Inspector selecciona una salida de carretera y pulsa **Cortar carretera** 
 - **Crecimiento semanal.** Solo crecen ciudades con al menos cuatro viajes interurbanos motorizados completados, conexión legal de ida y vuelta, fiabilidad mínima del 60% y demora media de hasta 8 s. Crecimiento máximo del 5% semanal, limitado a 2,5 veces su población inicial; sin tráfico interurbano real, la población no aumenta. La población nueva aumenta la demanda regional y urbana dentro de los límites de simulación. El resumen de cada ciudad explica el último resultado.
 - **Polígonos industriales.** Aparecen progresivamente fuera del radio de cualquier ciudad, también cuando no hay todavía carreteras conectadas. No ocupan vías existentes, agua o reservas; solo producen viajes de camión y regreso cuando existe acceso legal de ida y vuelta. Quedan vinculados a su ciudad, sin trasladar instalaciones antiguas en los guardados.
 - **Circunvalaciones.** Misiones y financiación identifica ocho viajes comparables de paso por un tercer núcleo. Se concede un premio único por ciudad cuando al menos el 75% de ocho nuevos viajes equivalentes usa rutas fuera del núcleo, el tiempo medio no supera el 115% de la referencia y la ciudad conserva un acceso real. No cuenta construir una vía sin que los vehículos la utilicen, ni cerrar por completo la ciudad. En modo libre se mide la mejora, sin premio monetario.
+
+### Rectas verticales
+
+En la herramienta Carreteras, con el trazado **Directa**, marca dos hexágonos
+cuyos centros estén alineados de norte a sur. La previsualización y el firme
+seguirán una recta (también mediante arrastre con ratón, dos toques o mando).
+La confirmación indica «Recta vertical». Los vehículos circulan sin penalización
+de curvas artificiales; los carriles, costes por tramo, obras, señalización y
+cierres continúan utilizando los tramos hexagonales habituales.
+
+El trazado no atraviesa reservas ni bordes incompatibles entre agua, tierra y
+zonas urbanas. Si no es posible construir la recta, se mantiene el planificador
+normal. El modo «Menor coste» conserva su comportamiento. La geometría recta se
+guarda en la partida, sin redibujar los caminos antiguos.

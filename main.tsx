@@ -1,3 +1,5 @@
+import { verticalTrace, verticalGesture, verticalAlignment } from "./vertical-roads";
+import { pivot } from "./geometry";
 import { urbanTiles, urbanConstructionProblem, urbanRestriction, PEDESTRIAN_STREET, intercityCenters } from "./urban-zones";
 import { roadComponents } from "./spatial";
 import { track, analyticsPrivacy } from "./analytics";
@@ -538,14 +540,18 @@ function select(i: number, drag = false, endpointOnly = false) {
       // Touch construction always plans once from a fixed start to the chosen end.
       // A third tap changes the destination; it never creates intermediate waypoints.
       if (!path.length || i === path[0]) return set({ path: [i] });
-      const p = plan(board.w, path[0], i, road, cheap);
+      const p = plan(board.w, path[0], i, road, cheap, board.net);
       if (!p.length) return notify("Sin trazado viable. " + urbanRestriction);
       return set({ path: p });
     }
     if (!path.length || (!drag && path.length > 1)) return set({ path: [i] });
+    if (!cheap && verticalGesture(path,i)) {
+      const straight = verticalTrace(board.w,board.net,path[0],i,road);
+      if (straight.length) return set({path:straight});
+    }
     if (path.includes(i))
       return set({ path: path.slice(0, path.indexOf(i) + 1) });
-    let p = plan(board.w, path.at(-1)!, i, road, cheap);
+    let p = plan(board.w, path.at(-1)!, i, road, cheap, board.net);
     if (!p.length) return notify("Sin trazado viable. " + urbanRestriction);
     set({ path: [...path, ...p.slice(1)] });
   } else {
@@ -566,7 +572,7 @@ function mapClick(x: number, y: number, endpointOnly: boolean, hit = board.point
     return;
   }
   const ev = get().state.ops.incidents.find((a) => {
-    const [u, v] = xy(a.i), [b, d] = xy(a.j);
+    const [u, v] = pivot(board.net,a.i), [b, d] = pivot(board.net,a.j);
     return Math.hypot(((u + b) / 2 - board.left) * board.z - x,
       ((v + d) / 2 - board.top) * board.z - y) < 14;
   });
@@ -1068,7 +1074,7 @@ function Dialog() {
 function Roads() {
   let { road, cheap, path, free, state, touchInput, gamepadInput } = use(),
     w = board.w,
-    b = build(w, board.net, path, road);
+    b = build(w, board.net, path, road, !cheap);
   const [profile, profileIndex] = useState(0);
   const profiles = [
     [1, 1],
@@ -1165,7 +1171,7 @@ function Roads() {
                       i === 14 || road === 14
                         ? []
                         : cheap && path.length > 1
-                          ? plan(w, path[0], path.at(-1)!, i, true)
+                          ? plan(w, path[0], path.at(-1)!, i, true, board.net)
                           : path,
                   })
                 }
@@ -1261,7 +1267,7 @@ function Roads() {
                   cheap: !cheap,
                   path:
                     path.length > 1
-                      ? plan(w, path[0], path.at(-1)!, road, !cheap)
+                      ? plan(w, path[0], path.at(-1)!, road, !cheap, board.net)
                       : path,
                 })
               }
@@ -1319,7 +1325,7 @@ function Roads() {
         <BuildBubble
           board={board}
           anchor={path[Math.floor(path.length / 2)]}
-          title={b.urbanCount ? names[road] + " · " + b.urbanCount + " tramos urbanos" : names[road]}
+          title={names[road] + (board.previewX !== undefined ? " · Recta vertical" : "") + (b.urbanCount ? " · " + b.urbanCount + " tramos urbanos" : "")}
           cost={b.total}
           length={(path.length - 1) * cfg.km}
           speed={b.urbanCount ? undefined : cfg.speed[road]}
@@ -2336,6 +2342,7 @@ function App() {
   let a = use();
   board.zone = a.zone;
   board.path = a.path;
+  board.previewX = React.useMemo(() => a.cheap ? undefined : verticalAlignment(board.w,board.net,a.path,a.road),[a.cheap,board.w,board.net,a.path,a.road]);
   board.roadType = a.road;
   board.selected =
     a.tool === 6 ? a.batch.anchor : a.tool === 7 ? a.center : a.cell;

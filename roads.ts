@@ -1,3 +1,5 @@
+import { verticalAlignment, verticalTrace } from "./vertical-roads.ts";
+import { turnAngle } from "./geometry.ts";
 import { cityRoadType, urbanTiles, urbanRestriction, PEDESTRIAN_STREET } from "./urban-zones.ts";
 import { isMotorway } from "./config.ts";
 import { equipmentDefaults, variableCap, guidanceFactor } from "./equipment.ts";
@@ -50,7 +52,7 @@ export const defaults = (type: number) => ({
   toll: 0, // optional, including on an autopista; never charge automatically per hex
 });
 export type Rules = ReturnType<typeof defaults>;
-export type Edge = Rules & { to: number; paid: number; ground: number };
+export type Edge = Rules & { to: number; paid: number; ground: number; straightX?: number };
 export type Net = Record<number, Edge[]>;
 export function kind(type: number, t: number) {
   return (t === 4 || t === 5) && type !== 12 && type !== 13 ? 11 : type;
@@ -105,7 +107,8 @@ export function plan(
   }
   return [];
 }
-export function build(w: World, net: Net, path: number[], type: number, zoning = false) {
+export function build(w: World, net: Net, path: number[], type: number, zoning = false, straighten = false) {
+  const straightX = straighten ? verticalAlignment(w,net,path,type) : undefined;
   const cells = zoning ? urbanTiles(w) : undefined;
   const effective = path.slice(1).map((v,a)=>cells ? cityRoadType(w,cells,path[a],v,type) : type);
   if (effective.some(k=>k===null)) return {next:net,total:0,time:0,special:0,urbanCount:0,error:urbanRestriction};
@@ -125,9 +128,13 @@ export function build(w: World, net: Net, path: number[], type: number, zoning =
   ) {
     let edges = next[i] ?? [],
       old = edges.find((e) => e.to === j);
-    if (old?.type === k && (![1, 15].includes(selected) || !!old.lanes !== reverse))
+    if (old?.type === k && (![1, 15].includes(selected) || !!old.lanes !== reverse)) {
+      if (straightX !== undefined && old.straightX !== straightX)
+        next[i] = edges.map(a => a === old ? {...a, straightX} : a);
       return;
-    let e = { ...defaults(k), to: j, paid: price, ground: w.t[i % layer] };
+    }
+    const e: Edge = { ...defaults(k), to: j, paid: price, ground: w.t[i % layer] };
+    if (straightX !== undefined || old?.straightX !== undefined) e.straightX = straightX ?? old?.straightX;
     if (edges[0]?.ring) {
       e.ring = edges[0].ring;
       e.diameter = edges[0].diameter;
@@ -253,7 +260,7 @@ export function route(
       const approachRule = incoming
         ? (net[incoming.to]?.find((f) => f.to === i)?.approach ?? -1)
         : -1;
-      let angle = entry === 6 ? 0 : Math.abs(3 - Math.abs(entry - b)),
+      let angle = incoming ? turnAngle(net, incoming.to, i, j) : 0,
         a =
           d +
           ((3600 * c.km) /
@@ -338,5 +345,8 @@ export function panelAlert(
   return 0;
 }
 
-export const planCityRoad = (w: World,start:number,end:number,type:number,cheap=false) => plan(w,start,end,type,cheap,true);
-export const buildCityRoad = (w: World,net:Net,path:number[],type:number) => build(w,net,path,type,true);
+export const planCityRoad = (w: World,start:number,end:number,type:number,cheap=false,net:Net = {}) => {
+  const straight = !cheap ? verticalTrace(w,net,start,end,type) : [];
+  return straight.length ? straight : plan(w,start,end,type,cheap,true);
+};
+export const buildCityRoad = (w: World,net:Net,path:number[],type:number,straighten=true) => build(w,net,path,type,true,straighten);

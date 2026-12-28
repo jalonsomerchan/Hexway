@@ -4,7 +4,7 @@ import { overviewMap, overviewTerrain } from "./overview.ts";
 import { observations, posted } from "./safety";
 import type { Facility } from "./region.ts";
 import { cfg } from "./config.ts";
-import { trajectory, ringPose, section } from "./geometry.ts";
+import { trajectory, ringPose, section, pivot, straightPosition } from "./geometry.ts";
 import { operations, direction } from "./operations";
 import { pair, key } from "./mobility";
 import { side } from "./roads";
@@ -18,7 +18,7 @@ import {
   Text,
 } from "pixi.js";
 import { sector, roadArt, vehicle } from "./art.ts";
-import { type World, xy, pick, X, Y, cityRadius } from "./world.ts";
+import { type World, xy, pick, X, Y, cityRadius, near, layer } from "./world.ts";
 import { type Net } from "./roads.ts";
 export const colors = ["#ff704b", "#2687d8", "#ffb623", "#9561c8", "#159e7a"];
 export class Board {
@@ -145,6 +145,7 @@ export class Board {
   selected = -1;
   preview: import("./interchanges.ts").Preview | null = null;
   path: number[] = [];
+  previewX: number | undefined;
   unmet: Record<number, number> = {};
   served: number[] = [];
   density: Record<number, number[]> = {};
@@ -275,7 +276,22 @@ export class Board {
     return this.y - innerHeight / 2 / this.z;
   }
   point(x: number, y: number) {
-    return pick(this.left + x / this.z, this.top + y / this.z, this.w.n);
+    const u = this.left + x / this.z, v = this.top + y / this.z;
+    const cell = pick(u,v,this.w.n);
+    if (cell === undefined) return cell;
+    // The logical owner may be on either side of the shared edge. Select
+    // shifted road nodes by their visible position, without changing tile picks elsewhere.
+    let hit = cell, best = 0.44;
+    for (const i of [cell,...near(cell)]) {
+      if (i < 0 || X(i)>=this.w.n || Y(i)>=this.w.n) continue;
+      for (const z of [0,layer,2*layer]) {
+        const p = straightPosition(this.net,i+z);
+        if (!p) continue;
+        const d = Math.hypot(u-p[0],v-p[1]);
+        if (Math.abs(u-p[0])<0.24 && d<best) { best=d; hit=i; }
+      }
+    }
+    return hit;
   }
   zoom(f: number, x = innerWidth / 2, y = innerHeight / 2) {
     let z = this.z;
@@ -465,7 +481,7 @@ export class Board {
     let g = this.paint.clear(),
       z = this.z;
     let pos = (i: number) => {
-      let [x, y] = xy(i);
+      let [x, y] = straightPosition(this.net,i) ?? xy(i);
       return [(x - this.left) * z, (y - this.top) * z] as const;
     };
     let labelCount = 0;
@@ -603,18 +619,20 @@ export class Board {
         width: 3,
         color: 0xff9d20,
       });
+    const pathPos = (i:number) => this.previewX === undefined ? pos(i) :
+      [(this.previewX-this.left)*z,(xy(i)[1]-this.top)*z] as const;
     if (this.path.length) {
-      g.circle(...pos(this.path[0]), z * 0.35).fill(0x109965);
-      g.moveTo(...pos(this.path[0]));
-      for (let i of this.path) g.lineTo(...pos(i));
+      g.circle(...pathPos(this.path[0]), z * 0.35).fill(0x109965);
+      g.moveTo(...pathPos(this.path[0]));
+      for (let i of this.path) g.lineTo(...pathPos(i));
       g.stroke({
         color: 0xffffff,
         width: z * 0.53,
         cap: "round",
         join: "round",
       });
-      g.moveTo(...pos(this.path[0]));
-      for (let i of this.path) g.lineTo(...pos(i));
+      g.moveTo(...pathPos(this.path[0]));
+      for (let i of this.path) g.lineTo(...pathPos(i));
       g.stroke({
         color: 0x079969,
         width: z * (this.roadType === 6 ? 0.65 : 0.36),
@@ -624,8 +642,8 @@ export class Board {
     }
     if (this.path.length > 1 && z > 12) {
       for (let k = 1; k < this.path.length; k++) {
-        const [x, y] = pos(this.path[k - 1]),
-          [u, v] = pos(this.path[k]),
+        const [x, y] = pathPos(this.path[k - 1]),
+          [u, v] = pathPos(this.path[k]),
           dx = (u - x) * 0.15,
           dy = (v - y) * 0.15,
           m = (x + u) / 2,
@@ -876,8 +894,8 @@ export class Board {
       time = this.crossingTime;
     const g = this.walkers.clear();
     for (const { i, j, at, start } of crossings) {
-      const [x, y] = xy(i),
-        [u, v] = xy(j),
+      const [x, y] = pivot(this.net,i),
+        [u, v] = pivot(this.net,j),
         z = this.z;
       const d = ((time - start) / duration - 0.5) * 0.95;
       const a = (x + (u - x) * at - (v - y) * d - this.left) * z,

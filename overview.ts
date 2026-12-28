@@ -1,3 +1,4 @@
+import { straightPosition } from "./geometry.ts";
 import { id, xy, type World } from "./world.ts";
 import { ruralSurface } from "./road-classes.ts";
 import type { Net } from "./roads.ts";
@@ -80,10 +81,10 @@ export function overviewMap(terrain: HTMLCanvasElement, w: World, net: Net) {
     ctx.beginPath();
     for (const k in net) {
       const i = +k,
-        [x, y] = xy(i);
+        [x, y] = straightPosition(net,i) ?? xy(i);
       for (const e of net[i]) {
         if (i > e.to || !band.types.includes(e.type)) continue;
-        const [u, v] = xy(e.to);
+        const [u, v] = straightPosition(net,e.to) ?? xy(e.to);
         ctx.moveTo(x, y);
         ctx.lineTo(u, v);
       }

@@ -8,6 +8,7 @@ import type { ConstructionPlan } from "./construction";
 import { Check, X, Shield, Gauge } from "lucide-react";
 import { cfg as c, names } from "./config";
 import type { Board } from "./board";
+import { straightPosition } from "./geometry";
 import { xy, dist, layer, type World } from "./world";
 import { type Net, type Edge } from "./roads";
 import type { Ops } from "./operations";
@@ -46,13 +47,15 @@ export function BuildBubble({
         board.x,
         board.y,
         board.z,
+        board.previewX,
         innerWidth,
         innerHeight,
       ].join();
       if (box.current && signature !== last) {
         last = signature;
-        const [u, v] = xy(anchor);
-        const x = (u - board.left) * board.z,
+        const [u, v] = straightPosition(board.net,anchor) ?? xy(anchor);
+        const projected = board.path.includes(anchor) ? board.previewX ?? u : u;
+        const x = (projected - board.left) * board.z,
           y = (v - board.top) * board.z;
         const el = box.current;
         const px = Math.max(
