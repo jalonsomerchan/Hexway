@@ -1,4 +1,6 @@
-import { urbanTiles, urbanConstructionProblem, urbanRestriction, PEDESTRIAN_STREET } from "./urban-zones";
+import { urbanTiles, urbanConstructionProblem, urbanRestriction, PEDESTRIAN_STREET, intercityCenters } from "./urban-zones";
+import { roadComponents } from "./spatial";
+import { track, analyticsPrivacy } from "./analytics";
 import { initialUrbanNetwork } from "./urban";
 import { roadCatalog, structureCatalog, isMotorway } from "./config.ts";
 import { CityModal, CityDirectory } from "./city-modal";
@@ -268,6 +270,10 @@ function run(
     n: home ? defaultMapSize : w.n,
     msg: "",
   });
+  if (!home && !s) {
+    track("game_start");
+    track(game.free ? "mode_endless" : "mode_normal");
+  }
   worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
   });
@@ -329,18 +335,22 @@ function run(
           `${completedWorks.length === 1 ? "Obra terminada" : "Obras terminadas"} · ${total} tramo${total === 1 ? "" : "s"} completado${total === 1 ? "" : "s"}`,
         );
       }
-      if (d.s.ops.safety.accidents > get().state.ops.safety.accidents)
+      if (d.s.ops.safety.accidents > get().state.ops.safety.accidents) {
+        track("accident");
         notify(
           d.s.ops.safety.lastCause +
             " · accidente" +
             (game.free ? "" : " · −" + d.s.ops.safety.lastLoss + " monedas"),
         );
+      }
       if (d.s.ops.safety.bonus > get().state.ops.safety.bonus)
         notify("Objetivo de seguridad · +" + cfg.safetyBonus + " monedas");
       if (d.s.ops.goals.won.length > get().state.ops.goals.won.length)
         notify(bonusNames[d.s.ops.goals.won.at(-1)] + " · +" + cfg.bonus);
-      if (d.s.wins > get().state.wins)
+      if (d.s.wins > get().state.wins) {
+        track("challenge_complete");
         notify("Objetivo conseguido · +1.500 · Red avanzada disponible");
+      }
       if (
         d.s.region.facilities.length > get().state.region.facilities.length &&
         !home
@@ -353,8 +363,12 @@ function run(
               get().state.region.development.grants) +
             " monedas",
         );
-      if (d.s.region.scenarioWon && !get().state.region.scenarioWon)
+      if (d.s.region.scenarioWon && !get().state.region.scenarioWon) {
+        track("level_complete", {outcome: "win"});
         notify("Escenario completado · +2.000");
+      }
+      if (d.s.bad >= cfg.grace && get().state.bad < cfg.grace)
+        track("game_end", {outcome: "loss"});
       w.cities = d.cities;
       set({ state: d.s, trip: d.trip ?? null, cityActive: latestActive });
       if (d.s.bad >= cfg.grace) set({ modal: "lost", speed: 0 });
@@ -448,6 +462,13 @@ function change(net: Net, cost: number, record = true, construction = record) {
   )
     .map(Number)
     .filter((i) => board.net[i] !== net[i]);
+  // Counts a confirmed player construction, not initial municipal roads or per-frame updates.
+  if (record && construction && changed.some(i => net[i]?.some(e => !board.net[i]?.some(before => before.to === e.to)))) {
+    track("road_built");
+    const before = intercityCenters(board.w, roadComponents(board.net));
+    const after = intercityCenters(board.w, roadComponents(net));
+    for (const i of after) if (!before.has(i)) track("city_connected");
+  }
   board.change(net);
   worker.postMessage({ changed, net, price: cost, construction, save: true });
   set({
@@ -915,6 +936,7 @@ function Dialog() {
                 onChange={() => settings({ quality: 3 - s.quality })}
               />
             </label>
+            <p><small>{analyticsPrivacy}</small></p>
             <details className="gamepad-settings">
               <summary>Controles de mando</summary>
               <p>Steam Deck / Xbox · Usa la plantilla de mando de Steam Input. El trackpad puede funcionar como ratón.</p>
@@ -2382,4 +2404,5 @@ async function start() {
   use.subscribe(applyUpdate);
   registerPwa();
 }
+track("page_view");
 start();

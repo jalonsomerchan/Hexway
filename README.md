@@ -155,3 +155,7 @@ El presupuesto inicial y los guardados existentes no se alteran:
 las carreteras antiguas se mantienen y las restricciones afectan a nuevas
 obras y cambios de tipo. Tener calles locales no equivale a conectar una
 ciudad con otra ni otorga objetivos o subvenciones.
+
+### Analítica anónima
+
+AlonApi recibe una apertura por documento, partidas nuevas (no reanudaciones), construcción confirmada de vías nuevas, conexiones interurbanas, avisos de accidentes, retos/escenarios completados y fin de partida por pérdida. No cuenta tráfico de la simulación por fotograma ni partidas de demostración. Las señales DNT/GPC se respetan y no se conservan identificadores, cookies, IP ni User-Agent completo para analítica; los datos son contadores agregados. El envío no bloquea la partida ni altera el guardado.
