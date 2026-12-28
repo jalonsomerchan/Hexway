@@ -1,5 +1,6 @@
 import { urbanTiles } from "./urban-zones.ts";
 import { pavement } from "./paving.ts";
+import { straightPosition } from "./geometry.ts";
 import { type World, id, xy, rand, dist, near, cityRadius } from "./world.ts";
 import { type Net } from "./roads.ts";
 export type C = CanvasRenderingContext2D;
@@ -184,8 +185,17 @@ export function sector(
           if (r > 0.6) rect(c, -9, -4, 7, 1.4, "#a7e7f6", 1);
         } else if (!net[i]) {
           if (city && r > 0.12) {
+            // The pavement runs on a shared edge in staggered rows. Place
+            // the building slightly back from that edge, leaving its road
+            // and sidewalks legible on either side of the avenue.
+            const centerX=xy(i)[0];
+            const side=[...(x>0?[i-1]:[]),...(x+1<w.n?[i+1]:[])]
+              .map(j=>straightPosition(net,j)?.[0])
+              .find(x=>x!==undefined && Math.abs(centerX-x)===0.5);
+            const setback=side===undefined?0:Math.sign(centerX-side)*3.2;
+            c.translate(setback,0);
             house(c, r, city.type, !!city.capital && dist(i,city.i)<5 && r>0.45);
-            if (r > 0.45) tree(c, -12, 6, r * 0.7);
+            if (r > 0.45) tree(c, setback>0?12:-12, 6, r * 0.7);
           } else if (t === 3 && r > 0.18) {
             c.translate(r * 8 - 4, 5 * r);
             c.scale(0.65 + r * 0.65, 0.55 + r * 0.86);

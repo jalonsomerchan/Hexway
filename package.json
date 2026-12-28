@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs bigmap.test.mjs reform-roads.test.mjs gamepad.test.mjs urban.test.mjs analytics.test.mjs save.test.mjs vertical-roads.test.mjs",
+    "test": "node --experimental-transform-types --test test.mjs expansion.test.mjs region.test.mjs safety.test.mjs development.test.mjs equipment.test.mjs works.test.mjs road-options.test.mjs city-stats.test.mjs road-classes.test.mjs bigmap.test.mjs reform-roads.test.mjs gamepad.test.mjs urban.test.mjs analytics.test.mjs save.test.mjs vertical-roads.test.mjs urban-layout.test.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "tsc --noEmit --noUnusedLocals",

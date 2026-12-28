@@ -1,3 +1,4 @@
+import { generatedCorridor } from "./generated-roads";
 import { verticalTrace, verticalGesture, verticalAlignment } from "./vertical-roads";
 import { pivot } from "./geometry";
 import { urbanTiles, urbanConstructionProblem, urbanRestriction, PEDESTRIAN_STREET, intercityCenters } from "./urban-zones";
@@ -436,8 +437,7 @@ function demo(seed = 0) {
     [2, 5],
     [0, 6],
   ]) {
-    let p = plan(w, a[i].i, a[j].i, 5);
-    net = build(w, net, p, 19).next;
+    net = generatedCorridor(w,net,a[i].i,a[j].i,19).net;
   }
   run(w, net, true);
 }

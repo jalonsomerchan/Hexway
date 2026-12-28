@@ -1,7 +1,8 @@
 import { initialUrbanNetwork } from "./urban.ts";
 import { cfg as c } from "./config.ts";
 import { id, X, Y, dist, rand, mapBudget, cityRadius, type World } from "./world.ts";
-import { build, plan, type Net } from "./roads.ts";
+import type { Net } from "./roads.ts";
+import { generatedCorridor } from "./generated-roads.ts";
 import type { Sim } from "./sim.ts";
 import {
   cityDevelopment,
@@ -281,8 +282,9 @@ export function prepareScenario(w: World, scenario: number) {
       b = w.cities
         .slice(1)
         .sort((a, b) => dist(a.i, w.cities[0].i) - dist(b.i, w.cities[0].i))[0];
-    const p = plan(w, a.i, b.i, 19, false, true);
-    net = build(w, net, p, 19, true).next;
+    const generated = generatedCorridor(w,net,a.i,b.i,19);
+    const p = generated.path;
+    net = generated.net;
     if (scenario === 1) {
       // A low-speed bottleneck with a signal creates a useful starting challenge.
       for (

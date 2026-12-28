@@ -191,3 +191,18 @@ El trazado no atraviesa reservas ni bordes incompatibles entre agua, tierra y
 zonas urbanas. Si no es posible construir la recta, se mantiene el planificador
 normal. El modo «Menor coste» conserva su comportamiento. La geometría recta se
 guarda en la partida, sin redibujar los caminos antiguos.
+
+### Generación de ciudades y enlaces iniciales
+
+Las ciudades nuevas nacen con una avenida horizontal y otra vertical recta
+centradas en el núcleo urbano; se añade una calle peatonal corta (dos en la
+capital). La capital tiene avenidas más largas, sin generar una malla densa.
+Las reservas, los accidentes geográficos y los límites de la ciudad siguen
+marcando dónde puede construirse. Cuando el relieve impide las dos avenidas
+ortogonales, se utilizan los ejes convencionales viables.
+
+El generador de enlaces de escenarios y de la demostración compara el trazado
+habitual con alternativas de uno o dos tramos rectos (incluido el eje vertical).
+Solo elige una alternativa con menos giros, con longitud como máximo un 12 %
+mayor (o dos tramos adicionales) y coste estimado como máximo un 15 % mayor.
+Las partidas existentes se cargan con su red guardada.
